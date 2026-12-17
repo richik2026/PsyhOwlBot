@@ -7,17 +7,6 @@ from app.referrals.service import get_or_create_admin_referral
 MAIN_ADMIN_TELEGRAM_ID = 8707664475
 VALID_ROLES = {"SUPER_ADMIN", "ADMIN", "SUPPORT", "CONTENT"}
 
-DEFAULT_ADMIN_USERNAMES = {
-    "bo0odyaa",
-    "twystedgeniusbaby",
-    "fib112358",
-    "NSW27",
-    "povarrrehka",
-    "Metalheadzzz",
-    "asakura_15",
-}
-
-
 async def get_admin_by_telegram_id(session: AsyncSession, telegram_id: int) -> Admin | None:
     result = await session.execute(select(Admin).where(Admin.telegram_id == telegram_id))
     return result.scalar_one_or_none()
@@ -26,24 +15,10 @@ async def get_admin_by_telegram_id(session: AsyncSession, telegram_id: int) -> A
 async def ensure_whitelist_admin(
     session: AsyncSession, *, telegram_id: int, username: str | None
 ) -> Admin | None:
-    if not username or username.lower() not in {item.lower() for item in DEFAULT_ADMIN_USERNAMES}:
-        return await get_admin_by_telegram_id(session, telegram_id)
-
-    admin = await get_admin_by_telegram_id(session, telegram_id)
-
-    if admin is None:
-        admin = Admin(
-            telegram_id=telegram_id,
-            role="ADMIN",
-            is_active=True,
-        )
-        session.add(admin)
-    else:
-        admin.role = "ADMIN"
-        admin.is_active = True
-
-    await session.flush()
-    return admin
+    # Telegram usernames are mutable; only persisted numeric IDs may grant access.
+    if telegram_id == MAIN_ADMIN_TELEGRAM_ID:
+        return await ensure_main_admin(session)
+    return await get_admin_by_telegram_id(session, telegram_id)
 
 
 async def ensure_main_admin(session: AsyncSession) -> Admin:

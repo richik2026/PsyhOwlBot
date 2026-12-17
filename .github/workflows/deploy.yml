@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: timeweb-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -33,11 +33,82 @@ jobs:
           git fetch origin main
           git reset --hard origin/main
 
-          docker build -t sovenok:latest .
+          # Build and test before stopping the currently running bot.
+          image="sovenok:$(git rev-parse --short HEAD)"
+          docker build -t "$image" .
+          docker run --rm --env-file .env "$image" python -m unittest discover -s tests -p test_miniapp_admin.py
+          docker run --rm --env-file .env "$image" alembic upgrade head
 
-          docker rm -f sovenok 2>/dev/null || true
+          # Check the dedicated API against the real database before replacing services.
+          docker rm -f sovenok-admin-check 2>/dev/null || true
+          docker run -d --name sovenok-admin-check --env-file .env "$image" uvicorn admin_api:app --host 0.0.0.0 --port 8000 --no-access-log
+          api_ready() {
+            for i in $(seq 1 20); do
+              if docker exec "$1" python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=2).close()' >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          if ! api_ready sovenok-admin-check; then
+            docker rm -f sovenok-admin-check >/dev/null
+            echo "API readiness failed; existing bot was not stopped"
+            exit 1
+          fi
+          docker rm -f sovenok-admin-check >/dev/null
 
-          docker run -d             --name sovenok             --restart unless-stopped             --env-file .env             sovenok:latest
+          # Preserve the old API and bot containers until their replacements start.
+          # The API is bound to localhost; a trusted HTTPS proxy is configured separately.
+          replace_service() {
+            name="$1"
+            shift
+            docker rm -f "$name-previous" >/dev/null 2>&1 || true
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              if ! docker stop "$name" >/dev/null; then
+                return 1
+              fi
+              if ! docker rename "$name" "$name-previous"; then
+                docker start "$name" >/dev/null || true
+                return 1
+              fi
+            fi
+            if ! docker run -d --name "$name" --restart unless-stopped --env-file .env "$@" >/dev/null; then
+              docker rm -f "$name" >/dev/null 2>&1 || true
+              if docker container inspect "$name-previous" >/dev/null 2>&1; then
+                docker rename "$name-previous" "$name"
+                docker start "$name" >/dev/null
+              fi
+              return 1
+            fi
+          }
+          restore_service() {
+            name="$1"
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            if docker container inspect "$name-previous" >/dev/null 2>&1; then
+              docker rename "$name-previous" "$name"
+              docker start "$name" >/dev/null
+            fi
+          }
 
-          docker image prune -f
+          replace_service sovenok-admin-api -p 127.0.0.1:18080:8000 "$image" uvicorn admin_api:app --host 0.0.0.0 --port 8000 --no-access-log
+          if ! api_ready sovenok-admin-api; then
+            restore_service sovenok-admin-api
+            echo "Admin API did not become ready; existing bot was not stopped"
+            exit 1
+          fi
+          if ! replace_service sovenok "$image"; then
+            restore_service sovenok-admin-api
+            exit 1
+          fi
+          sleep 12
+          if [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' sovenok)" != "true 0" ]; then
+            restore_service sovenok
+            restore_service sovenok-admin-api
+            echo "Bot startup failed; previous containers restored"
+            exit 1
+          fi
+          docker tag "$image" sovenok:latest
+          docker rm -f sovenok-previous sovenok-admin-api-previous >/dev/null 2>&1 || true
+          echo "Bot running; admin API ready on private localhost port 18080"
           REMOTE
