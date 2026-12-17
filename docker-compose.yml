@@ -1,46 +1,37 @@
+# Timeweb App Platform: database must be external and persistent.
+# Only the first service is exposed through Timeweb's HTTPS proxy.
 services:
-  backend:
+  api:
     build:
-      context: ./backend
-    restart: always
-    command: python main.py
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn admin_api:app --host 0.0.0.0 --port 8000 --no-access-log"]
     environment:
-      - DATABASE_URL
-      - ADMIN_ID
-      - BOT_TOKEN
-      - TRIBUTE_API_KEY
-      - OPENAI_API_KEY
-      - TELEGRAM_PROXY
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
+      BOT_TOKEN: "${BOT_TOKEN:?BOT_TOKEN is required}"
     ports:
       - "8000:8000"
-    depends_on:
-      - postgres
-
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
   bot:
     build:
-      context: ./backend
-    restart: always
-    command: sh start_bot.sh
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["python", "bot_runner.py"]
     environment:
-      - DATABASE_URL
-      - ADMIN_ID
-      - BOT_TOKEN
-      - TRIBUTE_API_KEY
-      - OPENAI_API_KEY
-      - TELEGRAM_PROXY
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
+      BOT_TOKEN: "${BOT_TOKEN:?BOT_TOKEN is required}"
+      ADMIN_ID: "${ADMIN_ID:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      TRIBUTE_API_KEY: "${TRIBUTE_API_KEY:-}"
+      TRIBUTE_TOKEN: "${TRIBUTE_TOKEN:-}"
+      TELEGRAM_PROXY: "${TELEGRAM_PROXY:-}"
     depends_on:
-      - postgres
-      - backend
-
-  postgres:
-    image: postgres:16-alpine
-    restart: always
-    environment:
-      POSTGRES_DB: sovenok
-      POSTGRES_USER: sovenok
-      POSTGRES_PASSWORD: sovenok
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-volumes:
-  postgres_data:
+      api:
+        condition: service_healthy
