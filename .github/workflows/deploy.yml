@@ -1,9 +1,8 @@
-name: Deploy to Timeweb
+name: Legacy VPS deploy (manual only)
 
+# Timeweb App Platform deploys directly from GitHub. The old VPS was retired.
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 concurrency:
   group: timeweb-deploy
