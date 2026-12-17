@@ -65,8 +65,13 @@ jobs:
             shift
             docker rm -f "$name-previous" >/dev/null 2>&1 || true
             if docker container inspect "$name" >/dev/null 2>&1; then
-              docker stop "$name" >/dev/null
-              docker rename "$name" "$name-previous"
+              if ! docker stop "$name" >/dev/null; then
+                return 1
+              fi
+              if ! docker rename "$name" "$name-previous"; then
+                docker start "$name" >/dev/null || true
+                return 1
+              fi
             fi
             if ! docker run -d --name "$name" --restart unless-stopped --env-file .env "$@" >/dev/null; then
               docker rm -f "$name" >/dev/null 2>&1 || true
