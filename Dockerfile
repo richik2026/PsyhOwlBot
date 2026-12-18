@@ -7,6 +7,10 @@ COPY backend/requirements.txt ./requirements.txt
 ENV PIP_INDEX_URL=https://pypi-mirror.gitverse.ru/simple/
 ENV PIP_DEFAULT_TIMEOUT=300
 
+# Use the Debian system trust bundle for asyncpg SSL verification.
+ENV PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
+RUN python -c "import os, ssl; ssl.create_default_context(cafile=os.environ['PGSSLROOTCERT']); print('PostgreSQL TLS trust bundle OK')"
+
 RUN pip install --upgrade pip && \
     pip install --retries 5 --no-cache-dir -r requirements.txt
 
