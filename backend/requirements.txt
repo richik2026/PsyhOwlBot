@@ -1,7 +1,7 @@
 fastapi
 uvicorn
 python-dotenv
-sqlalchemy>=2.0
+sqlalchemy[asyncio]>=2.0
 asyncpg
 alembic
 aiogram>=3.0
