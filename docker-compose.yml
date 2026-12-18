@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn admin_api:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    command: ["python", "-u", "start_api.py"]
     environment:
       - DATABASE_URL
       - BOT_TOKEN
@@ -19,13 +19,13 @@ services:
       interval: 15s
       timeout: 5s
       retries: 12
-      start_period: 60s
+      start_period: 120s
   bot:
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: ["python", "bot_runner.py"]
+    command: ["python", "-u", "wait_for_api.py"]
     environment:
       - DATABASE_URL
       - BOT_TOKEN
@@ -36,4 +36,4 @@ services:
       - TELEGRAM_PROXY
     depends_on:
       api:
-        condition: service_healthy
+        condition: service_started
