@@ -42,4 +42,4 @@ async def health():
 
 @app.get("/miniapp/version")
 def miniapp_version():
-    return {"version": "0.8"}
+    return {"version": "0.9"}

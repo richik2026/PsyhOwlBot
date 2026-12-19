@@ -35,7 +35,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(start, "resolve_referrer_admin_id", new=AsyncMock(return_value=None)),
             patch.object(start, "ensure_whitelist_admin", new=AsyncMock(return_value=admin)),
-            patch.object(start, "get_or_create_user", new=AsyncMock(return_value=(SimpleNamespace(id=1), created))),
+            patch.object(start, "get_or_create_user", new=AsyncMock(return_value=(SimpleNamespace(id=1, welcome_seconds=1500), created))),
             patch.object(start, "get_subscription", new=AsyncMock(return_value=subscription)),
         ):
             await start.start_handler(message, session)
@@ -54,7 +54,6 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
             (True, None),
             (False, None),
             (False, self.subscription(days=-1)),
-            (False, self.subscription(used_seconds=3600)),
         ]:
             with self.subTest(created=created, subscription=subscription):
                 message = await self.invoke_start(created=created, subscription=subscription)
@@ -68,22 +67,28 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                     "🦉 Поговорить с Совёнком",
                 )
 
-    async def test_active_subscribers_and_admins_keep_old_welcome(self):
-        for created, admin, subscription in [
-            (False, None, self.subscription()),
-            (True, None, self.subscription()),
-            (False, SimpleNamespace(is_active=True, role="ADMIN"), None),
-            (True, SimpleNamespace(is_active=True, role="SUPER_ADMIN"), None),
-        ]:
-            with self.subTest(created=created, admin=admin, subscription=subscription):
-                message = await self.invoke_start(
-                    created=created, admin=admin, subscription=subscription
-                )
-                message.answer.assert_not_awaited()
-                message.answer_photo.assert_awaited_once()
-                self.assertIn("Подписка", message.answer_photo.call_args.kwargs["caption"])
-                self.assertEqual(str(message.answer_photo.call_args.args[0].path), start.WELCOME_IMAGE)
+    async def test_subscribers_have_real_balance_and_new_banner(self):
+        for subscription, left in [(self.subscription(used_seconds=1200), "40 мин"), (self.subscription(used_seconds=3600), "0 мин")]:
+            message = await self.invoke_start(created=False, subscription=subscription)
+            message.answer.assert_not_awaited()
+            message.answer_photo.assert_awaited_once()
+            kwargs = message.answer_photo.call_args.kwargs
+            self.assertIn("С возвращением!", kwargs["caption"])
+            self.assertIn("Совёнок Plus", kwargs["caption"])
+            self.assertIn(left + " из 60 мин", kwargs["caption"])
+            self.assertIn("25 мин", kwargs["caption"])
+            self.assertNotIn("не заменя", kwargs["caption"])
+            self.assertEqual(str(message.answer_photo.call_args.args[0].path), start.SUBSCRIBER_WELCOME_IMAGE)
+            from app.bot.keyboards.main import main_menu
+            self.assertEqual(kwargs["reply_markup"], main_menu(has_subscription=True))
 
+    async def test_admin_without_subscription_retains_admin_keyboard(self):
+        from app.bot.keyboards.main import main_menu
+        message = await self.invoke_start(created=False, admin=SimpleNamespace(is_active=True, role="ADMIN"))
+        kwargs = message.answer_photo.call_args.kwargs
+        self.assertEqual(kwargs["caption"], start.NEW_USER_WELCOME)
+        self.assertEqual(kwargs["reply_markup"], main_menu(is_admin=True))
+        
     async def test_information_callbacks_answer(self):
         for handler in (start.welcome_help, start.welcome_about):
             with self.subTest(handler=handler.__name__):
@@ -91,3 +96,4 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                 await handler(callback)
                 callback.answer.assert_awaited_once()
                 callback.message.answer.assert_awaited_once()
+

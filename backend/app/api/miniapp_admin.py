@@ -16,6 +16,8 @@ from app.admins.service import MAIN_ADMIN_TELEGRAM_ID, appoint_admin, ensure_mai
 from app.database.session import AsyncSessionLocal
 from app.sales.models import Sale
 from app.users.models import User
+from app.admins.user_stats import user_statistics
+from app.referrals.service import get_or_create_admin_referral, build_referral_url
 
 router = APIRouter(prefix="/miniapp/admin", tags=["miniapp-admin"])
 MAX_TELEGRAM_ID = (1 << 52) - 1
@@ -24,6 +26,12 @@ MAX_AUTH_AGE = 3600
 
 class AuthRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16384)
+
+
+class StatsRequest(AuthRequest):
+    q: str = Field(default="", max_length=100)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=25, ge=1, le=50)
 
 
 class AddRequest(AuthRequest):
@@ -114,7 +122,11 @@ async def dashboard(payload: AuthRequest, response: Response):
                 own_place = position
             if position <= 100:
                 leaders.append({"place": position, "name": f"@{row.username}" if row.username else f"Администратор #{row.id}", "invited": row.invited, "is_me": row.id == admin.id})
+        referral = await get_or_create_admin_referral(session, admin)
+        referral_url = build_referral_url(os.getenv("BOT_USERNAME") or "PsyhOwlBot", referral.code)
+        await session.commit()
         return {
+            "referral_url": referral_url,
             "role": admin.role,
             "can_add": telegram_id == MAIN_ADMIN_TELEGRAM_ID,
             "invited": invited,
@@ -146,3 +158,15 @@ async def add_admin(payload: AddRequest, response: Response):
         await appoint_admin(session, actor_telegram_id=telegram_id, target_telegram_id=target, role="ADMIN")
         await session.commit()
         return {"ok": True, "telegram_id": str(target), "role": "ADMIN"}
+
+
+
+@router.post("/users")
+async def users(payload: StatsRequest, response: Response):
+    telegram_id = actor_id(payload, response)
+    async with AsyncSessionLocal() as session:
+        admin = await find_admin(session, telegram_id)
+        if admin is None:
+            raise HTTPException(403, "Недостаточно прав")
+        return await user_statistics(session, admin, owner=telegram_id == MAIN_ADMIN_TELEGRAM_ID,
+                                     q=payload.q, offset=payload.offset, limit=payload.limit)
