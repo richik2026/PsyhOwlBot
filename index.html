@@ -174,14 +174,15 @@
 .plans-hero-copy h2 {font-size:clamp(23px,6.3vw,30px);line-height:1.04;color:#fae4b7;letter-spacing:-.03em;}
 .plans-hero-copy p {font-size:12px;line-height:1.4;color:#e4e6d5;}
 .plan-carousel {min-width:0;}
-.plan-track {display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none;position:relative;margin:0 -16px;padding:5px 16px 10px;scroll-padding-inline:16px;align-items:stretch;}
+.plan-track {--plan-inset:24px;display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none;position:relative;margin:0 -16px;padding:5px 0 10px;align-items:stretch;}
+.plan-track::before,.plan-track::after {content:"";flex:0 0 calc(var(--plan-inset) - 10px);pointer-events:none;}
 .plan-track::-webkit-scrollbar {display:none;}
-.plan-card {flex:0 0 calc(100% - 24px);min-width:0;scroll-snap-align:start;display:flex;flex-direction:column;position:relative;overflow:hidden;isolation:isolate;border-radius:23px;border:1px solid #aca16d55;padding:17px 16px 15px;box-shadow:0 8px 18px #09140c7a,inset 0 1px 0 #f4dfb01a;--accent:#b4d29a;--edge:#98b07a;--tint:#5b7f4b39;background:radial-gradient(ellipse at 85% 4%,var(--tint),transparent 55%),linear-gradient(140deg,#2c4430,#1b3325 57%,#14271c);}
+.plan-card {flex:0 0 calc(100% - var(--plan-inset) - var(--plan-inset));min-width:0;scroll-snap-align:center;display:flex;flex-direction:column;position:relative;overflow:hidden;isolation:isolate;border-radius:23px;border:1px solid #aca16d55;padding:17px 16px 15px;box-shadow:0 8px 18px #09140c7a,inset 0 1px 0 #f4dfb01a;--accent:#b4d29a;--edge:#98b07a;--tint:#5b7f4b39;background:radial-gradient(ellipse at 85% 4%,var(--tint),transparent 55%),linear-gradient(140deg,#2c4430,#1b3325 57%,#14271c);}
 .plan-card[data-plan='plus'] {--accent:#f4d397;--edge:#dcb879;--tint:#b58d3940;background:radial-gradient(ellipse at 85% 5%,var(--tint),transparent 57%),linear-gradient(140deg,#3b4630,#203528 59%,#172b20);}
 .plan-card[data-plan='premium'] {--accent:#f5dba4;--edge:#dfa661;--tint:#9f70294f;background:radial-gradient(ellipse at 88% 2%,var(--tint),transparent 58%),linear-gradient(135deg,#3f412c,#273b2b 61%,#192e22);}
 .plan-card::before {content:'';inset:5px;position:absolute;pointer-events:none;border:1px solid #d6bd7f15;border-radius:18px;}
 .plan-card.is-selected {border-color:var(--edge);}
-.plan-card:last-child {margin-right:24px;}
+
 .plan-top {display:flex;align-items:center;gap:11px;min-width:0;}
 .plan-emblem {width:45px;height:45px;border-radius:16px;display:grid;place-items:center;flex:none;color:var(--accent);border:1px solid var(--edge);background:linear-gradient(145deg,#c7b37424,#d3ad6210);box-shadow:inset 0 0 15px #e6d2a416;}
 .plan-title {min-width:0;flex:1;}
@@ -210,8 +211,8 @@
 .plan-actions .primary:disabled {opacity:.76;cursor:not-allowed;}
 .plan-actions .plan-status {text-align:center;font-size:11px;color:#c3ccb7;line-height:1.4;}
 .plan-refresh {background:transparent;border:0;color:#d9c99f;text-decoration:underline;text-underline-offset:3px;padding:7px 10px;font-size:12px;min-height:32px;}
-@media (min-width:420px) {.plan-card {flex-basis:calc(100% - 35px);padding:19px 19px 17px;}.plan-card:last-child{margin-right:35px}.plans-hero{height:150px;}}
-@media (max-width:340px) {.plan-card{padding:14px 12px;}.plan-title h3{font-size:20px;}.plan-discount{font-size:10px;padding:4px 5px;}.plan-emblem{width:37px;height:37px;}.plan-top{gap:7px;}.plan-features li{font-size:12px;}.plans-hero{height:115px;}}
+@media (min-width:420px) {.plan-track{--plan-inset:32px}.plan-card{padding:19px 19px 17px;}.plans-hero{height:150px;}}
+@media (max-width:340px) {.plan-track{--plan-inset:16px}.plan-card{padding:14px 12px;}.plan-title h3{font-size:20px;}.plan-discount{font-size:10px;padding:4px 5px;}.plan-emblem{width:37px;height:37px;}.plan-top{gap:7px;}.plan-features li{font-size:12px;}.plans-hero{height:115px;}}
 @media(prefers-reduced-motion:reduce){.plan-dot::before{transition:none}}
 </style></head><body><div id="root"></div><script>/*
  React v16.0.0
@@ -253,9 +254,9 @@ const duration=seconds=>seconds==null?'—':Math.floor(seconds/60)+' мин'+(se
 const timezone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const voiceNames={alloy:'Тёплый и спокойный',coral:'Мягкий и заботливый',ash:'Дружелюбный и бодрый',sage:'Спокойный и глубокий'};
 const subscriptionPlans=[
- {id:'intro',name:'Знакомство',icon:'leaf',period:'7 дней · разовая покупка',minutes:'60',quota:'1 час голосового общения',price:'299 ₽',payment:'за пакет',features:['Беседы голосом в удобное время','Дневник эмоций и ИИ-заметки','Без автоматического продления']},
- {id:'plus',name:'Совёнок Plus',icon:'crown',period:'30 дней',minutes:'1 200',quota:'20 часов · в среднем 40 минут в день',price:'4 990 ₽',payment:'за месяц',features:['Голосовое общение на протяжении месяца','Дневник эмоций и ИИ-заметки','Управление личными настройками памяти']},
- {id:'premium',name:'Premium',icon:'star',period:'3 месяца',minutes:'3 600',quota:'60 часов · по 1 200 минут ежемесячно',price:'12 990 ₽',payment:'за 3 месяца',discount:'−13%',features:['По 1 200 минут голосом каждый месяц','Дневник эмоций и ИИ-заметки','Экономия 1 980 ₽ за три месяца']}
+ {id:'intro',name:'Знакомство',icon:'leaf',period:'7 дней · разовая покупка',minutes:'25',quota:'25 минут голосового общения',price:'399 ₽',payment:'за пакет',features:['Беседы голосом в удобное время','Дневник эмоций и ИИ-заметки','Без автоматического продления']},
+ {id:'plus',name:'Совёнок Plus',icon:'crown',period:'30 дней',minutes:'3 600',quota:'60 часов · в среднем 120 минут в день',price:'4 990 ₽',payment:'за месяц',features:['Голосовое общение на протяжении месяца','Дневник эмоций и ИИ-заметки','Управление личными настройками памяти']},
+ {id:'premium',name:'Premium',icon:'star',period:'3 месяца',minutes:'3 600',quota:'60 часов · по 1 200 минут ежемесячно',price:'12 990 ₽',payment:'за 3 месяца',features:['По 1 200 минут голосом каждый месяц','Дневник эмоций и ИИ-заметки','Доступ на протяжении трёх месяцев']}
 ];
 return class App extends React.Component{
  constructor(p){super(p);const directAdmin=/(?:^|[?&])screen=admin(?:&|$)/.test(window.location?.search||'');const directPlus=/(?:^|[?&])screen=plus(?:&|$)/.test(window.location?.search||'');this.state={page:directAdmin?'admin':directPlus?'plus':'home',stack:directAdmin||directPlus?['profile']:[],prefs:{...initial},account:null,accountError:'',planIndex:0,moodNote:'',noteBusy:false,chatBusy:false,callState:'connecting',voiceError:'',tab:'Неделя',appearance:'Голос',draft:'',muted:false,speaker:true,active:false,seconds:0,toast:'',edit:false,modal:null,menu:false,adminMode:'loading',adminData:null,adminBusy:false,adminError:'',adminTarget:'',adminResult:''};}
@@ -313,8 +314,8 @@ return class App extends React.Component{
  // No legacy checkout_url: every plan must be individually verified on the server.
  planUrl=plan=>{const url=this.state.account?.checkout_urls?.[plan.id];if(typeof url!=='string')return null;try{const u=new URL(url);return u.protocol==='https:'&&u.hostname==='t.me'&&u.pathname==='/tribute/app'&&u.searchParams.get('startapp')?url:null}catch{return null}};
  checkout=plan=>{const url=this.planUrl(plan);if(!url){this.toast('Оплата пока недоступна');return}if(window.Telegram?.WebApp?.openTelegramLink)window.Telegram.WebApp.openTelegramLink(url);else window.location.href=url};
- selectPlan=index=>{const track=this.planTrack;if(!track)return;const i=Math.max(0,Math.min(subscriptionPlans.length-1,index));const card=track.children[i];if(!card)return;track.scrollTo({left:card.offsetLeft-16,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});this.setState({planIndex:i})};
- onPlanScroll=e=>{const track=e.currentTarget;let i=0,best=Infinity;Array.from(track.children).forEach((el,j)=>{const distance=Math.abs(el.offsetLeft-16-track.scrollLeft);if(distance<best){best=distance;i=j}});if(i!==this.state.planIndex)this.setState({planIndex:i})};
+ selectPlan=index=>{const track=this.planTrack;if(!track)return;const i=Math.max(0,Math.min(subscriptionPlans.length-1,index));const card=track.children[i];if(!card)return;track.scrollTo({left:card.offsetLeft+(card.offsetWidth-track.clientWidth)/2,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});this.setState({planIndex:i})};
+ onPlanScroll=e=>{const track=e.currentTarget;let i=0,best=Infinity;Array.from(track.children).forEach((el,j)=>{const distance=Math.abs(el.offsetLeft+el.offsetWidth/2-track.scrollLeft-track.clientWidth/2);if(distance<best){best=distance;i=j}});if(i!==this.state.planIndex)this.setState({planIndex:i})};
  plansScreen=()=>{const index=this.state.planIndex||0,plan=subscriptionPlans[index],url=this.planUrl(plan);return [this.header('Тарифы Совёнка'),h('section',{className:'content plans-content'},
    h('div',{className:'plans-hero'},photo('krish-plus'),h('div',{className:'plans-hero-copy'},h('h2',null,'Время для себя'),h('p',null,'Выбери удобный формат общения с Кришем.'))),
    h('div',{className:'plan-carousel',role:'region','aria-label':'Тарифы Совёнка'},
