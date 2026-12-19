@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock,patch
 from uuid import uuid4
 
 os.environ.setdefault("DATABASE_URL","postgresql+asyncpg://test:test@localhost/test")
-from app.payments.tribute.catalog import PLANS,verified_products,checkout_urls
+from app.payments.tribute.catalog import PLANS,verified_products,checkout_urls,audit_products
 from app.api import tribute
 from app.miniapp.entitlements import balances
 from app.miniapp.voice_ledger import claim,reserve,finish
@@ -37,6 +37,21 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await checkout_urls(True),{"intro":"https://t.me/tribute/app?startapp=pOJY"})
         with patch.dict(os.environ,{"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"true","TRIBUTE_PREMIUM_ENABLED":"true"}),patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=CATALOG)):
             self.assertEqual(len(await checkout_urls(False)),3)
+
+    def test_diagnostics_and_unconfirmed_catalog(self):
+        bad=dict(ROWS[0],starsAmountEnabled=False,amount=123)
+        products,reports,count=audit_products([bad,dict(ROWS[1],status="pending"),ROWS[2]])
+        self.assertEqual(count,3)
+        self.assertEqual(set(products),{"premium"})
+        self.assertIn("Цена API",reports["intro"]["reason"])
+        self.assertIn("false",reports["intro"]["checks"][0])
+        self.assertIn("pending",reports["plus"]["reason"])
+        _,reports,count=audit_products([])
+        self.assertEqual(count,0)
+        self.assertIn("OJY",reports["intro"]["reason"])
+        wrong=dict(ROWS[0],webLink="https://web.tribute.tg/p/NEW",link="https://t.me/tribute/app?startapp=pNEW")
+        _,reports,_=audit_products([wrong])
+        self.assertIn("NEW",reports["intro"]["checks"][0])
 
     def test_quota_future_periods_and_daily_limit(self):
         now=datetime.utcnow()
