@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from app.miniapp.voice_profile import (
     DEFAULT_MODEL, DEFAULT_STYLE, VOICES, STYLE_PROMPTS, realtime_model,
-    session_settings, provider_category, OWNER_ERRORS,
+    session_settings, provider_category, OWNER_ERRORS, RUSSIAN_LANGUAGE, RUSSIAN_ACCENT,
 )
 
 class VoiceProfileTests(unittest.TestCase):
@@ -21,11 +21,22 @@ class VoiceProfileTests(unittest.TestCase):
                 self.assertEqual(data["audio"]["output"]["format"]["rate"], 24000)
                 self.assertIn("Safety instructions", data["instructions"])
                 self.assertIn(STYLE_PROMPTS[style], data["instructions"])
+                self.assertIn(RUSSIAN_LANGUAGE, data["instructions"])
+                self.assertIn(RUSSIAN_ACCENT, data["instructions"])
                 self.assertEqual(data["audio"]["input"]["turn_detection"], {
                     "type":"server_vad","threshold":0.62,"prefix_padding_ms":300,"silence_duration_ms":850,
                     "create_response":True,"interrupt_response":True,
                 })
         self.assertEqual(session_settings("", {"voice":"unknown","style":"unknown"})["audio"]["output"]["voice"], DEFAULT_STYLE["voice"])
+
+    def test_native_russian_profile_on_both_current_models(self):
+        for model in ("gpt-realtime-2.1", "gpt-realtime-2.1-mini"):
+            for voice in VOICES:
+                session = session_settings("Original safety instructions", {"voice":voice,"style":"Живой"}, model=model)
+                self.assertIn("Original safety instructions", session["instructions"])
+                self.assertIn("Native Russian pronunciation (ru-RU)", session["instructions"])
+                self.assertIn("не меняют язык ответа", session["instructions"])
+                self.assertEqual(session["audio"]["output"]["voice"], voice)
 
     def test_reasoning_only_for_supported_models(self):
         for model in ("gpt-realtime-2.1", "gpt-realtime-2.1-mini"):

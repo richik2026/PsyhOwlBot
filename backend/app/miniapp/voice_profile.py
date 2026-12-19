@@ -11,6 +11,29 @@ STYLE_PROMPTS = {
 }
 DEFAULT_STYLE = {"voice": "cedar", "style": "Заботливый"}
 
+# Language and accent are separate controls. Apply the same profile to every
+# selectable voice; the provider's preset remains responsible for its timbre.
+RUSSIAN_LANGUAGE = (
+    "# Язык / Language\n"
+    "Язык всех реплик Криша — русский (ru-RU). Формулируй мысли сразу по-русски, "
+    "обычными словами носителя языка, не буквальным переводом с английского. "
+    "Междометия, отдельные иностранные слова и акцент собеседника не меняют язык ответа. "
+    "Произноси имя Криш и название Совёнок по правилам русской фонетики."
+)
+
+RUSSIAN_ACCENT = (
+    "# Произношение / Accent\n"
+    "Native Russian pronunciation (ru-RU): standard contemporary spoken Russian as spoken by "
+    "a native speaker from Russia, without foreign-accented phonetics. "
+    "Сохраняй естественный русский выговор на протяжении всей реплики. "
+    "Ставь нормативное словесное ударение, естественно редуцируй безударные гласные, "
+    "различай твёрдые и мягкие согласные, произноси русские р, ы, щ и ш естественно. "
+    "Используй естественную русскую мелодику вопроса и утверждения, без английской интонации, "
+    "искусственного послогового чтения и преувеличенного акцента. "
+    "Не копируй иностранный акцент собеседника. "
+    "Эти требования касаются только произношения; сохраняй тембр выбранного голоса."
+)
+
 VOICE_INSTRUCTIONS = (
     "Говори естественным разговорным русским языком, с мягкой, живой интонацией. "
     "Произноси слова чётко, без дикторского тона и нарочитого театрального шёпота. "
@@ -35,7 +58,10 @@ def session_settings(base_instructions, style, *, model=None):
     tone = STYLE_PROMPTS.get(selected, STYLE_PROMPTS[DEFAULT_STYLE["style"]])
     session = {
         "type": "realtime",
-        "instructions": base_instructions + "\n" + VOICE_INSTRUCTIONS + "\n" + tone,
+        "instructions": "\n\n".join((
+            base_instructions, RUSSIAN_LANGUAGE, RUSSIAN_ACCENT,
+            "# Характер и манера речи\n" + VOICE_INSTRUCTIONS + "\n" + tone,
+        )),
         "output_modalities": ["audio"],
         "audio": {
             "input": {
