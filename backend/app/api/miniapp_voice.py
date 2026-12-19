@@ -11,6 +11,8 @@ import aiohttp
 from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
 
 from app.api.miniapp_user import get_style
+from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
+from app.miniapp.voice_profile import realtime_model, session_settings, VoiceProviderError, provider_category, OWNER_ERRORS
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
@@ -55,19 +57,13 @@ async def voice(socket: WebSocket):
             style = await get_style(db)
             await db.commit()
         call_id = await claim(user_id)
-        model = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime")
+        model = realtime_model()
         headers = {"Authorization": "Bearer " + key,
                    "OpenAI-Safety-Identifier": hashlib.sha256(f"krish:{uid}".encode()).hexdigest()}
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
             async with client.ws_connect("wss://api.openai.com/v1/realtime",
                 params={"model":model}, headers=headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
-                await upstream.send_json({"type":"session.update","session":{
-                    "type":"realtime","instructions":INSTRUCTIONS+" Стиль: "+style["style"]+".",
-                    "output_modalities":["audio"],
-                    "audio":{"input":{"format":{"type":"audio/pcm","rate":24000},
-                                      "turn_detection":{"type":"server_vad","create_response":True,"interrupt_response":True}},
-                             "output":{"format":{"type":"audio/pcm","rate":24000},"voice":style["voice"]}}
-                }})
+                await upstream.send_json({"type":"session.update","session":session_settings(INSTRUCTIONS, style)})
                 async def wait_initialized():
                     while True:
                         msg = await upstream.receive()
@@ -75,7 +71,7 @@ async def voice(socket: WebSocket):
                             raise RuntimeError("Voice provider disconnected")
                         evt = json.loads(msg.data)
                         if evt.get("type") == "session.updated": return
-                        if evt.get("type") == "error": raise RuntimeError("Voice provider rejected session")
+                        if evt.get("type") == "error": raise VoiceProviderError(provider_category(evt.get("error")))
                 await asyncio.wait_for(wait_initialized(), timeout=15)
 
                 async def meter():
@@ -126,8 +122,12 @@ async def voice(socket: WebSocket):
                         evt = json.loads(msg.data)
                         kind = evt.get("type")
                         if kind == "error":
-                            reason = "error"
-                            return
+                            raise VoiceProviderError(provider_category(evt.get("error")))
+                        if kind == "response.done":
+                            response = evt.get("response") or {}
+                            if response.get("status") == "failed":
+                                details = response.get("status_details") or {}
+                                raise VoiceProviderError(provider_category(details.get("error")))
                         if not ready.is_set(): continue
                         if kind == "response.output_audio.delta":
                             async with send_lock:
@@ -149,6 +149,13 @@ async def voice(socket: WebSocket):
     except HTTPException as exc:
         reason = "exhausted" if exc.status_code == 402 else ("daily_limit" if exc.status_code==429 and "Дневной" in str(exc.detail) else "period_limit" if exc.status_code==429 else "unavailable")
         try: await control({"type":"error","message":exc.detail,"reason":reason})
+        except Exception: pass
+    except (VoiceProviderError, aiohttp.WSServerHandshakeError) as exc:
+        category = exc.category if isinstance(exc, VoiceProviderError) else provider_category(status=exc.status)
+        log.warning("Voice provider unavailable: %s", category)
+        reason = "error"
+        message = OWNER_ERRORS.get(category, OWNER_ERRORS["provider"]) if uid == MAIN_ADMIN_TELEGRAM_ID else "Голосовое общение временно недоступно. Попробуй чуть позже."
+        try: await control({"type":"error","message":message,"reason":reason})
         except Exception: pass
     except (WebSocketDisconnect, asyncio.CancelledError):
         reason = "ended"

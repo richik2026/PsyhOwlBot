@@ -1,0 +1,38 @@
+import os
+import unittest
+from unittest.mock import patch
+from app.miniapp.voice_profile import (
+    DEFAULT_MODEL, DEFAULT_STYLE, VOICES, STYLE_PROMPTS, realtime_model,
+    session_settings, provider_category, OWNER_ERRORS,
+)
+
+class VoiceProfileTests(unittest.TestCase):
+    def test_explicit_model_wins_and_empty_uses_default(self):
+        for value, expected in (("", DEFAULT_MODEL), ("gpt-realtime-2.1", "gpt-realtime-2.1")):
+            with patch.dict(os.environ, {"OPENAI_REALTIME_MODEL": value}):
+                self.assertEqual(realtime_model(), expected)
+
+    def test_every_saved_voice_and_style(self):
+        for voice in VOICES:
+            for style in STYLE_PROMPTS:
+                data = session_settings("Safety instructions", {"voice":voice,"style":style})
+                self.assertEqual(data["audio"]["output"]["voice"], voice)
+                self.assertEqual(data["audio"]["input"]["format"]["rate"], 24000)
+                self.assertEqual(data["audio"]["output"]["format"]["rate"], 24000)
+                self.assertIn("Safety instructions", data["instructions"])
+                self.assertIn(STYLE_PROMPTS[style], data["instructions"])
+                self.assertEqual(data["audio"]["input"]["turn_detection"], {
+                    "type":"semantic_vad","eagerness":"low","create_response":True,"interrupt_response":True,
+                })
+        self.assertEqual(session_settings("", {"voice":"unknown","style":"unknown"})["audio"]["output"]["voice"], DEFAULT_STYLE["voice"])
+
+    def test_provider_errors_never_expose_raw_details(self):
+        for error,status,want in [
+            ({"code":"insufficient_quota","message":"secret"}, None,"quota"),
+            (None,401,"authentication"), (None,403,"model_access"),
+            (None,404,"model_access"),(None,429,"rate_limit"),
+            ({"code":["malformed"],"message":"secret"},None,"provider"),
+        ]:
+            category=provider_category(error,status)
+            self.assertEqual(category,want)
+            self.assertNotIn("secret", OWNER_ERRORS[category])

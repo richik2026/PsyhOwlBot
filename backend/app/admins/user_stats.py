@@ -9,6 +9,7 @@ from app.users.models import User
 from app.subscriptions.models import Subscription
 from app.sales.models import Sale
 from app.miniapp.models import VoiceCall
+from app.miniapp.voice_profile import realtime_model
 from app.miniapp.entitlements import balances
 from app.payments.tribute.models import PaidPackage, TributePurchase
 
@@ -25,7 +26,7 @@ def finite_setting(key, default, upper):
 
 def pricing():
     # Rates are intentionally estimates, not provider invoice costs. Change from Timeweb if desired.
-    model = os.getenv('OPENAI_REALTIME_MODEL') or 'gpt-realtime'
+    model = realtime_model()
     rate = finite_setting('ADMIN_VOICE_RUB_PER_MIN', '2.5' if 'mini' in model else '6', Decimal('10000'))
     fee = finite_setting('ADMIN_PAYMENT_FEE_PERCENT', '10', Decimal('100'))
     return rate, fee

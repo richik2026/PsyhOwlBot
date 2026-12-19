@@ -16,13 +16,13 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai
+from app.miniapp.voice_profile import DEFAULT_STYLE, VOICES, STYLE_PROMPTS
 from app.settings.models import Setting
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
 DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
-DEFAULT_STYLE = {"voice":"alloy", "style":"Заботливый"}
 
 class CalendarRequest(AuthRequest):
     timezone: str = Field(default="UTC", max_length=100)
@@ -215,7 +215,7 @@ async def style(payload: AuthRequest, response: Response):
 
 @router.post("/style/save")
 async def save_style(payload: StyleRequest, response: Response):
-    if payload.voice not in {"alloy","coral","ash","sage"} or payload.style not in {"Заботливый","Спокойный","Дружелюбный"}:
+    if payload.voice not in VOICES or payload.style not in STYLE_PROMPTS:
         raise HTTPException(422, "Некорректная настройка")
     async with AsyncSessionLocal() as session:
         uid, _ = await register(session, payload, response)
