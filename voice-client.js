@@ -30,7 +30,7 @@ class KrishVoice {
           }else if(data.type==='interrupt')this.stopAudio();
           else if(data.type==='error'){this.cb.error(data.message);if(['exhausted','daily_limit','period_limit'].includes(data.reason))this.finish(data.reason)}
           else if(data.type==='ended')this.finish(data.reason);
-          else if(data.type==='listening')this.cb.listening();
+          else if(data.type==='listening'&&!this.audioSources.size)this.cb.listening();
         }else if(this.ready&&e.data instanceof ArrayBuffer)this.play(e.data);
       };
       this.ws.onerror=()=>{if(!this.closed){this.cb.error('Соединение с Совёнком недоступно');this.finish('error')}};
@@ -43,12 +43,18 @@ class KrishVoice {
     }catch(e){if(!this.closed){this.cb.error(e.message||'Не удалось включить микрофон');this.finish('error')}}
   }
   play(data){
-    if(!this.ctx||this.closed||data.byteLength%2)return;
+    if(!this.ctx||this.closed||!data.byteLength||data.byteLength%2)return;
     const pcm=new Int16Array(data),audio=this.ctx.createBuffer(1,pcm.length,24000),out=audio.getChannelData(0);
     for(let i=0;i<pcm.length;i++)out[i]=pcm[i]/32768;
     const source=this.ctx.createBufferSource();source.buffer=audio;source.connect(this.output);
-    if(this.nextAudio-this.ctx.currentTime>8){this.stopAudio()}
-    this.nextAudio=Math.max(this.ctx.currentTime+.015,this.nextAudio);
+    // Buffer a small amount on startup or underrun, then schedule consecutive
+    // chunks without artificial gaps or dropping an already queued sentence.
+    const now=this.ctx.currentTime;
+    if(this.nextAudio-now>120){
+      this.cb.error('Слишком большая задержка звука. Начни разговор заново.');
+      this.finish('error');return;
+    }
+    if(this.nextAudio<=now+.015)this.nextAudio=now+.16;
     source.start(this.nextAudio);this.nextAudio+=audio.duration;this.audioSources.add(source);
     this.cb.speaking();source.onended=()=>{this.audioSources.delete(source);if(!this.audioSources.size)this.cb.listening()};
   }
