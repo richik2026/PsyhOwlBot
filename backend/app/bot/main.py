@@ -3,6 +3,8 @@ import logging
 import os
 import socket
 
+from aiohttp import ClientSession, ClientTimeout, TCPConnector
+
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -41,6 +43,36 @@ async def check_telegram_network():
             "Telegram DNS check failed: %s",
             e
         )
+
+
+async def probe_telegram_https(family, label):
+    """Check outbound HTTPS without using or logging the bot token."""
+    try:
+        timeout = ClientTimeout(total=12, connect=8, sock_read=8)
+        async with ClientSession(
+            connector=TCPConnector(family=family),
+            timeout=timeout,
+        ) as probe:
+            async with probe.get(
+                "https://api.telegram.org/", allow_redirects=False
+            ) as response:
+                logger.info("Telegram HTTPS %s: HTTP %s", label, response.status)
+                return True
+    except Exception as exc:
+        logger.warning("Telegram HTTPS %s failed: %s", label, type(exc).__name__)
+        return False
+
+
+async def choose_telegram_family():
+    ipv4_ok, ipv6_ok = await asyncio.gather(
+        probe_telegram_https(socket.AF_INET, "IPv4"),
+        probe_telegram_https(socket.AF_INET6, "IPv6"),
+    )
+    if ipv4_ok:
+        return socket.AF_INET, "IPv4"
+    if ipv6_ok:
+        return socket.AF_INET6, "IPv6"
+    return socket.AF_UNSPEC, "automatic (both probes failed)"
 
 
 async def check_telegram_connection(bot: Bot):
@@ -87,9 +119,14 @@ async def main() -> None:
         )
 
     else:
-        session = AiohttpSession(
-            timeout=90.0
-        )
+        family, label = await choose_telegram_family()
+        session = AiohttpSession(timeout=90.0)
+        # aiogram constructs the connector lazily from these settings.
+        if family != socket.AF_UNSPEC and isinstance(getattr(session, "_connector_init", None), dict):
+            session._connector_init["family"] = family
+            logger.info("Telegram transport: %s", label)
+        else:
+            logger.info("Telegram transport: automatic; HTTPS probe result: %s", label)
 
 
     await check_telegram_network()
