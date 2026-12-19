@@ -28,7 +28,7 @@ class KrishVoice {
           if(data.type==='ready'||data.type==='balance'){
             this.ready=true;this.cb.balance(data);
           }else if(data.type==='interrupt')this.stopAudio();
-          else if(data.type==='error'){this.cb.error(data.message);if(data.reason==='exhausted')this.finish('exhausted')}
+          else if(data.type==='error'){this.cb.error(data.message);if(['exhausted','daily_limit','period_limit'].includes(data.reason))this.finish(data.reason)}
           else if(data.type==='ended')this.finish(data.reason);
           else if(data.type==='listening')this.cb.listening();
         }else if(this.ready&&e.data instanceof ArrayBuffer)this.play(e.data);
