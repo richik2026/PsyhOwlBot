@@ -53,7 +53,7 @@ async def start_handler(message: Message, session: AsyncSession):
         username=message.from_user.username,
     )
 
-    user, created = await get_or_create_user(
+    user, _ = await get_or_create_user(
         session,
         telegram_id=message.from_user.id,
         username=message.from_user.username,
@@ -65,9 +65,9 @@ async def start_handler(message: Message, session: AsyncSession):
     is_admin = bool(admin and admin.is_active and admin.role in {"ADMIN", "SUPER_ADMIN"})
     await session.commit()
 
-    # Show the new onboarding only when a regular user's record is first created.
-    # Existing users and admins keep their original welcome and menu.
-    if created and not is_admin:
+    # Show the same welcome on every /start without active subscription access.
+    # Admins retain their original privileged menu, regardless of subscription.
+    if not is_admin and not has_active_access(subscription):
         await message.answer(
             NEW_USER_WELCOME,
             parse_mode="HTML",
@@ -80,42 +80,25 @@ async def start_handler(message: Message, session: AsyncSession):
     if is_admin:
         hours = "2222"
         finish = "Никогда"
-    elif has_active_access(subscription):
+    else:
         hours = str(remaining_seconds(subscription) // 3600)
         finish = f"{max(0, (subscription.active_until - datetime.utcnow()).days)} дней"
-    else:
-        hours = None
-        finish = None
 
-    if hours:
-        text = (
-            f"<b>Добро пожаловать, {name}</b>! 🦉\n\n"
-            "Меня зовут Криш, и я очень рад приветствовать тебя 🫂\n"
-            "━━━━━━━━━━━━━━\n"
-            "🔶 Подписка: <u><i>Активна</i></u>✅\n"
-            f"🔶 Доступно: <u><i>{hours} часов</i></u> разговора со мной ⌛️\n"
-            "━━━━━━━━━━━━━━\n"
-            f"Подписка закончится через: <u><i>{finish}</i></u>. 🗓"
-        )
-    else:
-        text = (
-            f"Добро пожаловать, <b>{name}</b>! 🦉\n\n"
-            "🤍 <b>Меня зовут Криш</b>\n\n"
-            "Я — современный инновационный психологический друг 🦉"
-            "Меня обучали на материалах лучших мировых университетов, таких как:\n"
-            "----------------------\n"
-            "📚 Yale University — Introduction to Psychology (Paul Bloom)\n"
-            "📚 MIT — Introduction to Psychology (9.00SC)\n"
-            "📚 Cognitive Psychology / Human Behavior (Stanford University)\n"
-            "----------------------\n\n"
-            "🌍 И многих других!"
-        )
+    text = (
+        f"<b>Добро пожаловать, {name}</b>! 🦉\n\n"
+        "Меня зовут Криш, и я очень рад приветствовать тебя 🫂\n"
+        "━━━━━━━━━━━━━━\n"
+        "🔶 Подписка: <u><i>Активна</i></u>✅\n"
+        f"🔶 Доступно: <u><i>{hours} часов</i></u> разговора со мной ⌛️\n"
+        "━━━━━━━━━━━━━━\n"
+        f"Подписка закончится через: <u><i>{finish}</i></u>. 🗓"
+    )
 
     await message.answer_photo(
         FSInputFile(WELCOME_IMAGE),
         caption=text,
         parse_mode="HTML",
-        reply_markup=main_menu(is_admin=is_admin, has_subscription=bool(hours)),
+        reply_markup=main_menu(is_admin=is_admin, has_subscription=True),
     )
 
 

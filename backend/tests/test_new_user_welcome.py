@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -23,7 +24,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[2][0].callback_data, "welcome_about")
         self.assertEqual(rows[2][1].callback_data, "support")
 
-    async def invoke_start(self, *, created, admin=None, subscriber=False):
+    async def invoke_start(self, *, created, admin=None, subscription=None):
         message = SimpleNamespace(
             text="/start",
             from_user=SimpleNamespace(id=123, username="test", first_name="Тест"),
@@ -31,40 +32,55 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
             answer_photo=AsyncMock(),
         )
         session = AsyncMock()
-        subscription = (
-            SimpleNamespace(active_until=start.datetime(2030, 1, 1))
-            if subscriber else None
-        )
         with (
             patch.object(start, "resolve_referrer_admin_id", new=AsyncMock(return_value=None)),
             patch.object(start, "ensure_whitelist_admin", new=AsyncMock(return_value=admin)),
             patch.object(start, "get_or_create_user", new=AsyncMock(return_value=(SimpleNamespace(id=1), created))),
             patch.object(start, "get_subscription", new=AsyncMock(return_value=subscription)),
-            patch.object(start, "has_active_access", return_value=subscriber),
-            patch.object(start, "remaining_seconds", return_value=3600),
         ):
             await start.start_handler(message, session)
         session.commit.assert_awaited_once()
         return message
 
-    async def test_only_new_regular_user_gets_text_without_photo(self):
-        message = await self.invoke_start(created=True)
-        message.answer.assert_awaited_once()
-        message.answer_photo.assert_not_awaited()
-        self.assertEqual(message.answer.call_args.args[0], start.NEW_USER_WELCOME)
-        self.assertEqual(message.answer.call_args.kwargs["parse_mode"], "HTML")
+    def subscription(self, *, days=30, used_seconds=0):
+        return SimpleNamespace(
+            active_until=start.datetime.utcnow() + timedelta(days=days),
+            total_seconds=3600,
+            used_seconds=used_seconds,
+        )
 
-    async def test_registered_users_and_admins_keep_old_welcome(self):
-        for created, admin, subscriber in [
-            (False, None, False),
-            (False, None, True),
-            (False, SimpleNamespace(is_active=True, role="ADMIN"), False),
-            (True, SimpleNamespace(is_active=True, role="SUPER_ADMIN"), False),
+    async def test_regular_users_without_active_access_get_text_without_photo(self):
+        for created, subscription in [
+            (True, None),
+            (False, None),
+            (False, self.subscription(days=-1)),
+            (False, self.subscription(used_seconds=3600)),
         ]:
-            with self.subTest(created=created, admin=admin, subscriber=subscriber):
-                message = await self.invoke_start(created=created, admin=admin, subscriber=subscriber)
+            with self.subTest(created=created, subscription=subscription):
+                message = await self.invoke_start(created=created, subscription=subscription)
+                message.answer.assert_awaited_once()
+                message.answer_photo.assert_not_awaited()
+                self.assertEqual(message.answer.call_args.args[0], start.NEW_USER_WELCOME)
+                self.assertEqual(message.answer.call_args.kwargs["parse_mode"], "HTML")
+                self.assertEqual(
+                    message.answer.call_args.kwargs["reply_markup"].inline_keyboard[0][0].text,
+                    "🦉 Поговорить с Совёнком",
+                )
+
+    async def test_active_subscribers_and_admins_keep_old_welcome(self):
+        for created, admin, subscription in [
+            (False, None, self.subscription()),
+            (True, None, self.subscription()),
+            (False, SimpleNamespace(is_active=True, role="ADMIN"), None),
+            (True, SimpleNamespace(is_active=True, role="SUPER_ADMIN"), None),
+        ]:
+            with self.subTest(created=created, admin=admin, subscription=subscription):
+                message = await self.invoke_start(
+                    created=created, admin=admin, subscription=subscription
+                )
                 message.answer.assert_not_awaited()
                 message.answer_photo.assert_awaited_once()
+                self.assertIn("Подписка", message.answer_photo.call_args.kwargs["caption"])
 
     async def test_information_callbacks_answer(self):
         for handler in (start.welcome_help, start.welcome_about):
