@@ -17,9 +17,9 @@ VOICE_INSTRUCTIONS = (
     "Подстраивай темп и эмоциональную выразительность к ситуации: мягче при тяжёлых чувствах, "
     "с лёгкой улыбкой или коротким естественным смешком только в подходящий момент. "
     "Никогда не смейся над болью человека. Не изображай человеческое тело или реальные личные переживания. "
-    "Обычно отвечай двумя-тремя короткими разговорными фразами, не читай лекции. "
-    "Если уместно, задай один открытый вопрос; не превращай каждую реплику в опрос. "
-    "Не повторяй постоянно одинаковые вводные слова, имя пользователя и фразы поддержки. "
+    "Говори как в непринуждённой устной беседе: разная длина фраз, естественный ритм, обычные слова. Не читай лекции и не используй канцелярит. "
+    "Иногда достаточно просто отреагировать на услышанное, без вопроса и совета. Если уместно, задай один конкретный вопрос; не превращай беседу в интервью. "
+    "Не повторяй одинаковые вводные, обращение по имени и заученные фразы поддержки. Не начинай каждый ответ с «Я понимаю», «Мне жаль» или «Это нормально». "
     "Если человек заканчивает мысль, внимательно выслушай его; не торопи. "
     "Не произноси вслух сценические ремарки, списки инструкций и технические термины."
 )
@@ -27,25 +27,31 @@ VOICE_INSTRUCTIONS = (
 def realtime_model():
     return os.getenv("OPENAI_REALTIME_MODEL") or DEFAULT_MODEL
 
-def session_settings(base_instructions, style):
+def session_settings(base_instructions, style, *, model=None):
     voice = style.get("voice")
     selected = style.get("style")
     if voice not in VOICES:
         voice = DEFAULT_STYLE["voice"]
     tone = STYLE_PROMPTS.get(selected, STYLE_PROMPTS[DEFAULT_STYLE["style"]])
-    return {
+    session = {
         "type": "realtime",
         "instructions": base_instructions + "\n" + VOICE_INSTRUCTIONS + "\n" + tone,
         "output_modalities": ["audio"],
         "audio": {
             "input": {
                 "format": {"type": "audio/pcm", "rate": 24000},
-                "turn_detection": {"type": "semantic_vad", "eagerness": "low",
+                "noise_reduction": {"type": "near_field"},
+                "turn_detection": {"type": "server_vad", "threshold": 0.62,
+                                   "prefix_padding_ms": 300, "silence_duration_ms": 850,
                                    "create_response": True, "interrupt_response": True},
             },
             "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": voice},
         },
     }
+    # Reasoning-capable models accept this knob. Legacy models do not.
+    if (model or realtime_model()).startswith("gpt-realtime-2"):
+        session["reasoning"] = {"effort": "low"}
+    return session
 
 # Never relay provider error text, keys, or the user's conversation to logs/client.
 class VoiceProviderError(RuntimeError):

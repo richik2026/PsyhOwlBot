@@ -13,6 +13,7 @@ from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
 from app.api.miniapp_user import get_style
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import realtime_model, session_settings, VoiceProviderError, provider_category, OWNER_ERRORS
+from app.miniapp.voice_audio import forward_budgeted_audio
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
@@ -63,7 +64,7 @@ async def voice(socket: WebSocket):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
             async with client.ws_connect("wss://api.openai.com/v1/realtime",
                 params={"model":model}, headers=headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
-                await upstream.send_json({"type":"session.update","session":session_settings(INSTRUCTIONS, style)})
+                await upstream.send_json({"type":"session.update","session":session_settings(INSTRUCTIONS, style, model=model)})
                 async def wait_initialized():
                     while True:
                         msg = await upstream.receive()
@@ -107,13 +108,14 @@ async def voice(socket: WebSocket):
                         if msg["type"] == "websocket.disconnect": return
                         if msg.get("text") == "end": return
                         audio = msg.get("bytes")
-                        if not audio or not ready.is_set(): continue
+                        if not audio: continue
                         byte_count += len(audio)
                         if len(audio) > 16000 or len(audio)%2 or byte_count > (time.monotonic()-started+3)*50000:
                             reason = "error"
                             return
-                        await upstream.send_json({"type":"input_audio_buffer.append",
-                            "audio":base64.b64encode(audio).decode()})
+                        await forward_budgeted_audio(ready, upstream.send_json, {
+                            "type":"input_audio_buffer.append","audio":base64.b64encode(audio).decode()
+                        })
 
                 async def receive():
                     nonlocal reason
@@ -128,14 +130,15 @@ async def voice(socket: WebSocket):
                             if response.get("status") == "failed":
                                 details = response.get("status_details") or {}
                                 raise VoiceProviderError(provider_category(details.get("error")))
-                        if not ready.is_set(): continue
                         if kind == "response.output_audio.delta":
-                            async with send_lock:
-                                await socket.send_bytes(base64.b64decode(evt["delta"], validate=True))
+                            await forward_budgeted_audio(ready, socket.send_bytes,
+                                base64.b64decode(evt["delta"], validate=True), send_lock)
                         elif kind == "input_audio_buffer.speech_started":
-                            await control({"type":"interrupt"})
+                            await forward_budgeted_audio(ready, socket.send_json,
+                                {"type":"interrupt"}, send_lock)
                         elif kind == "response.output_audio.done":
-                            await control({"type":"listening"})
+                            await forward_budgeted_audio(ready, socket.send_json,
+                                {"type":"listening"}, send_lock)
                     reason = "error"
                 tasks = [asyncio.create_task(fn()) for fn in (meter, transmit, receive)]
                 try:

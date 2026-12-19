@@ -22,9 +22,16 @@ class VoiceProfileTests(unittest.TestCase):
                 self.assertIn("Safety instructions", data["instructions"])
                 self.assertIn(STYLE_PROMPTS[style], data["instructions"])
                 self.assertEqual(data["audio"]["input"]["turn_detection"], {
-                    "type":"semantic_vad","eagerness":"low","create_response":True,"interrupt_response":True,
+                    "type":"server_vad","threshold":0.62,"prefix_padding_ms":300,"silence_duration_ms":850,
+                    "create_response":True,"interrupt_response":True,
                 })
         self.assertEqual(session_settings("", {"voice":"unknown","style":"unknown"})["audio"]["output"]["voice"], DEFAULT_STYLE["voice"])
+
+    def test_reasoning_only_for_supported_models(self):
+        for model in ("gpt-realtime-2.1", "gpt-realtime-2.1-mini"):
+            self.assertEqual(session_settings("", DEFAULT_STYLE, model=model)["reasoning"], {"effort":"low"})
+        self.assertNotIn("reasoning", session_settings("", DEFAULT_STYLE, model="gpt-realtime"))
+        self.assertEqual(session_settings("", DEFAULT_STYLE)["audio"]["input"]["noise_reduction"], {"type":"near_field"})
 
     def test_provider_errors_never_expose_raw_details(self):
         for error,status,want in [
