@@ -1,13 +1,13 @@
 from datetime import datetime
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import CommandStart
-from aiogram.types import Message, FSInputFile
+from aiogram.types import CallbackQuery, Message, FSInputFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admins.service import ensure_whitelist_admin
-from app.bot.keyboards.main import main_menu
+from app.bot.keyboards.main import main_menu, new_user_menu
 from app.referrals.service import resolve_referrer_admin_id
 from app.subscriptions.models import Subscription
 from app.subscriptions.service import has_active_access, remaining_seconds
@@ -16,6 +16,20 @@ from app.users.service import get_or_create_user
 router = Router()
 
 WELCOME_IMAGE = "app/bot/assets/Sovenok_Psiholog_Welcome_1280x720.jpg"
+
+
+NEW_USER_WELCOME = (
+    "<b>Привет! Я так рад, что ты здесь</b> 🦉\n\n"
+    "Меня зовут Криш. Я твой Совёнок — ИИ-друг, с которым можно открыто поговорить о том, что тебя волнует.\n\n"
+    "Со мной ты можешь:\n\n"
+    "🤎 Поделиться переживаниями\n\n"
+    "🌿 Разобраться в своих чувствах\n\n"
+    "💭 Поговорить о том, что трудно обсудить с другими\n\n"
+    "☕ Или просто поболтать после долгого дня\n\n"
+    "Не обязательно знать, с чего начать. Просто расскажи, как ты себя чувствуешь.\n\n"
+    "<b>Ну что, познакомимся поближе?</b>\n\n"
+    "Я искусственный интеллект и не заменяю профессионального психолога."
+)
 
 
 async def get_subscription(session: AsyncSession, user_id: int):
@@ -39,7 +53,7 @@ async def start_handler(message: Message, session: AsyncSession):
         username=message.from_user.username,
     )
 
-    user, _ = await get_or_create_user(
+    user, created = await get_or_create_user(
         session,
         telegram_id=message.from_user.id,
         username=message.from_user.username,
@@ -50,6 +64,16 @@ async def start_handler(message: Message, session: AsyncSession):
     subscription = await get_subscription(session, user.id)
     is_admin = bool(admin and admin.is_active and admin.role in {"ADMIN", "SUPER_ADMIN"})
     await session.commit()
+
+    # Show the new onboarding only when a regular user's record is first created.
+    # Existing users and admins keep their original welcome and menu.
+    if created and not is_admin:
+        await message.answer(
+            NEW_USER_WELCOME,
+            parse_mode="HTML",
+            reply_markup=new_user_menu(),
+        )
+        return
 
     name = message.from_user.first_name or message.from_user.username or "друг"
 
@@ -92,4 +116,34 @@ async def start_handler(message: Message, session: AsyncSession):
         caption=text,
         parse_mode="HTML",
         reply_markup=main_menu(is_admin=is_admin, has_subscription=bool(hours)),
+    )
+
+
+@router.callback_query(F.data == "welcome_help")
+async def welcome_help(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.answer(
+        "<b>✨ Как я могу помочь?</b>\n\n"
+        "Если тебе трудно начать, попробуй назвать то, что чувствуешь, "
+        "рассказать о своём дне или подумать, чего тебе сейчас не хватает.\n\n"
+        "В Mini App можно познакомиться с дневником эмоций и практиками поддержки. "
+        "Голосовое общение и долговременная память ещё в разработке.\n\n"
+        "Я не заменяю профессионального психолога.",
+        parse_mode="HTML",
+        reply_markup=new_user_menu(),
+    )
+
+
+@router.callback_query(F.data == "welcome_about")
+async def welcome_about(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.answer(
+        "<b>🦉 О Совёнке</b>\n\n"
+        "Меня зовут Криш. Я ИИ-компаньон, созданный для спокойного общения "
+        "и размышлений о своих чувствах.\n\n"
+        "В моей компании можно начать с простого знакомства, а если возникнут "
+        "вопросы о приложении — нажми «Поддержка».\n\n"
+        "Я искусственный интеллект и не заменяю профессионального психолога.",
+        parse_mode="HTML",
+        reply_markup=new_user_menu(),
     )

@@ -5,6 +5,21 @@ MINIAPP_URL = "https://richik2026.github.io/PsyhOwlBot/?v=06"
 SUBSCRIPTION_URL = "https://t.me/tribute/app?startapp=s12Ac"
 
 
+def new_user_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text="🦉 Поговорить с Совёнком",
+            web_app=WebAppInfo(url=MINIAPP_URL),
+            style="primary",
+        )],
+        [InlineKeyboardButton(text="✨ Как я могу помочь?", callback_data="welcome_help")],
+        [
+            InlineKeyboardButton(text="О Совёнке", callback_data="welcome_about"),
+            InlineKeyboardButton(text="Поддержка", callback_data="support"),
+        ],
+    ])
+
+
 def main_menu(is_admin: bool = False, has_subscription: bool = False) -> InlineKeyboardMarkup:
     if not has_subscription and not is_admin:
         buttons = [
