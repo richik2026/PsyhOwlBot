@@ -10,10 +10,11 @@ services:
     environment:
       - DATABASE_URL
       - BOT_TOKEN
-    # Allocate a free host port so consecutive Timeweb deployments can overlap.
-    # The API still listens on container port 8000.
+    # Timeweb Caddy needs an explicit host-to-container port mapping.
+    # The API remains on container port 8000; host port 9000 is the proxy upstream.
+    # If successive rolling deployments overlap, stop the old deployment before retrying.
     ports:
-      - "8000"
+      - "9000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).close()"]
       interval: 15s
