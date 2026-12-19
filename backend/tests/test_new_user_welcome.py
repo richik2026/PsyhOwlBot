@@ -49,7 +49,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
             used_seconds=used_seconds,
         )
 
-    async def test_regular_users_without_active_access_get_text_without_photo(self):
+    async def test_regular_users_without_active_access_get_new_photo_and_caption(self):
         for created, subscription in [
             (True, None),
             (False, None),
@@ -58,12 +58,13 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         ]:
             with self.subTest(created=created, subscription=subscription):
                 message = await self.invoke_start(created=created, subscription=subscription)
-                message.answer.assert_awaited_once()
-                message.answer_photo.assert_not_awaited()
-                self.assertEqual(message.answer.call_args.args[0], start.NEW_USER_WELCOME)
-                self.assertEqual(message.answer.call_args.kwargs["parse_mode"], "HTML")
+                message.answer.assert_not_awaited()
+                message.answer_photo.assert_awaited_once()
+                self.assertEqual(str(message.answer_photo.call_args.args[0].path), start.UNSUBSCRIBED_WELCOME_IMAGE)
+                self.assertEqual(message.answer_photo.call_args.kwargs["caption"], start.NEW_USER_WELCOME)
+                self.assertEqual(message.answer_photo.call_args.kwargs["parse_mode"], "HTML")
                 self.assertEqual(
-                    message.answer.call_args.kwargs["reply_markup"].inline_keyboard[0][0].text,
+                    message.answer_photo.call_args.kwargs["reply_markup"].inline_keyboard[0][0].text,
                     "🦉 Поговорить с Совёнком",
                 )
 
@@ -81,6 +82,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                 message.answer.assert_not_awaited()
                 message.answer_photo.assert_awaited_once()
                 self.assertIn("Подписка", message.answer_photo.call_args.kwargs["caption"])
+                self.assertEqual(str(message.answer_photo.call_args.args[0].path), start.WELCOME_IMAGE)
 
     async def test_information_callbacks_answer(self):
         for handler in (start.welcome_help, start.welcome_about):

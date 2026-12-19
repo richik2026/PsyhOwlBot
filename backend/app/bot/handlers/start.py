@@ -16,6 +16,7 @@ from app.users.service import get_or_create_user
 router = Router()
 
 WELCOME_IMAGE = "app/bot/assets/Sovenok_Psiholog_Welcome_1280x720.jpg"
+UNSUBSCRIBED_WELCOME_IMAGE = "app/bot/assets/krish-welcome-unsubscribed.jpg"
 
 
 NEW_USER_WELCOME = (
@@ -68,8 +69,9 @@ async def start_handler(message: Message, session: AsyncSession):
     # Show the same welcome on every /start without active subscription access.
     # Admins retain their original privileged menu, regardless of subscription.
     if not is_admin and not has_active_access(subscription):
-        await message.answer(
-            NEW_USER_WELCOME,
+        await message.answer_photo(
+            FSInputFile(UNSUBSCRIBED_WELCOME_IMAGE),
+            caption=NEW_USER_WELCOME,
             parse_mode="HTML",
             reply_markup=new_user_menu(),
         )
