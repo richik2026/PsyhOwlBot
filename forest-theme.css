@@ -283,3 +283,13 @@ small,.muted { color: var(--muted); }
   .pf-head:before { background-position: right -74px top -6px; }
   .home-artwork { height: 204px; }
 }
+
+/* Production data: calendar wraps for longer ranges, empty days are unfilled. */
+.days.real-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-height:300px;overflow-y:auto;align-items:start}
+.days.real-days button{min-width:0;width:100%;padding:6px 1px}
+.days.real-days button small{font-size:10px}
+.actual-quota .pf-quota-number{font-size:15px;white-space:nowrap}
+.actual-quota .pf-track{min-width:25px;flex:1}
+.actual-quota .pf-quota-label{font-size:10px}
+.primary:disabled,.secondary:disabled{opacity:.55;cursor:not-allowed}
+.composer .send:disabled{opacity:.5}
