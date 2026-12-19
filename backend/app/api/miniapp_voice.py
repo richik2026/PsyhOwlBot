@@ -89,7 +89,7 @@ async def voice(socket: WebSocket):
                         free, paid, generation, remaining = await asyncio.wait_for(reserve(user_id, call_id), timeout=12)
                         count = free+paid
                         if count <= 0:
-                            reason = "exhausted"
+                            reason = generation if generation in ("daily_limit","period_limit","exhausted") else "exhausted"
                             return
                         block_start = time.monotonic()
                         await control({"type":"ready" if elapsed == 0 else "balance",
@@ -147,7 +147,7 @@ async def voice(socket: WebSocket):
                     for task in tasks: task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
     except HTTPException as exc:
-        reason = "exhausted" if exc.status_code == 402 else "unavailable"
+        reason = "exhausted" if exc.status_code == 402 else ("daily_limit" if exc.status_code==429 and "Дневной" in str(exc.detail) else "period_limit" if exc.status_code==429 else "unavailable")
         try: await control({"type":"error","message":exc.detail,"reason":reason})
         except Exception: pass
     except (WebSocketDisconnect, asyncio.CancelledError):

@@ -128,7 +128,8 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 r=await client.post("/tribute/webhook",content=body,headers={"trbt-signature":sig})
                 self.assertEqual(r.json()["status"],"ok")
                 self.assertEqual((await client.post("/tribute/webhook",content=body,headers={"trbt-signature":sig})).json()["status"],"already_processed")
-            a=await self.profile()
+            with patch.object(api,"checkout_urls",new=AsyncMock(return_value={})):
+                a=await self.profile()
             self.assertTrue(a["has_subscription"])
             self.assertEqual(a["paid_seconds"],216000)
             self.assertEqual(a["welcome_seconds"],1500)

@@ -1,13 +1,12 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 
-MINIAPP_URL = "https://richik2026.github.io/PsyhOwlBot/?v=09"
+MINIAPP_URL = "https://richik2026.github.io/PsyhOwlBot/?v=10"
 
 SUBSCRIPTION_URL = TRIBUTE_URL
 
 def purchase_button(text):
-    if checkout_enabled():
-        return InlineKeyboardButton(text=text, url=SUBSCRIPTION_URL)
+    # Always open the plan selection, never an old subscription/channel or web checkout.
     return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=MINIAPP_URL + "&screen=plus"))
 
 

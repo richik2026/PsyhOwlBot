@@ -12,6 +12,7 @@ from app.bot.keyboards.main import main_menu, new_user_menu
 from app.referrals.service import resolve_referrer_admin_id
 from app.subscriptions.models import Subscription
 from app.users.service import get_or_create_user
+from app.miniapp.entitlements import balances, packages_for, day_for
 
 router = Router()
 
@@ -35,19 +36,20 @@ def minutes_text(seconds: int) -> str:
     return f"{mins:,}".replace(",", " ") + (f" мин {secs} сек" if secs else " мин")
 
 
-def subscriber_caption(subscription: Subscription, welcome_seconds: int) -> str:
+def subscriber_caption(subscription: Subscription, welcome_seconds: int, plan_name="Совёнок Plus", daily_left=None, future_seconds=0) -> str:
     left = max(0, subscription.total_seconds - subscription.used_seconds)
     end = subscription.active_until.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Moscow"))
     months = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
     until = f"{end.day} {months[end.month-1]} {end.year}"
-    # The current activated backend catalog contains only the monthly Plus entitlement.
     free_line = f"\n🎁 Подарочные минуты: <b>{minutes_text(welcome_seconds)}</b>\n" if welcome_seconds else ""
+    daily_line = f"Сегодня доступно: <b>{minutes_text(daily_left)}</b> (МСК)\n" if daily_left is not None else ""
+    future_line = f"Следующие периоды: <b>{minutes_text(future_seconds)}</b>\n" if future_seconds else ""
     return (
         "<b>С возвращением! Рад, что ты здесь</b> 🦉\n\n"
         "Как прошёл твой день? Хочешь поделиться мыслями, поговорить о переживаниях или просто немного поболтать?\n\n"
-        "👑 <b>Твоя подписка «Совёнок Plus» активна</b>\n\n"
+        f"👑 <b>Твоя подписка «{plan_name}» активна</b>\n\n"
         f"🎙 Осталось: <b>{minutes_text(left)} из {minutes_text(subscription.total_seconds)}</b>\n"
-        f"{free_line}\n"
+        f"{free_line}{daily_line}{future_line}\n"
         f"📅 Подписка действует до: <b>{until}</b> (МСК)\n\n"
         "Я внимательно тебя выслушаю. ♡"
     )
@@ -69,9 +71,20 @@ async def start_handler(message: Message, session: AsyncSession):
         first_name=message.from_user.first_name, referrer_admin_id=referrer_admin_id)
     subscription = await get_subscription(session, user.id)
     is_admin = bool(admin and admin.is_active and admin.role in {"ADMIN", "SUPER_ADMIN"})
-    active = bool(subscription and subscription.active_until > datetime.utcnow())
-    # Compute before commit and retain the established inline keyboards for each group.
-    caption = subscriber_caption(subscription, user.welcome_seconds) if active else NEW_USER_WELCOME
+    now = datetime.utcnow()
+    packages = await packages_for(session,user.id,now)
+    day = await day_for(session,user.id,now)
+    quota = balances(user,subscription,now,packages,day.seconds if day else 0)
+    active = quota["has_subscription"]
+    # Preserve both banners, inline button layouts and the exact non-subscriber greeting.
+    if active:
+        from types import SimpleNamespace
+        summary = SimpleNamespace(total_seconds=quota["paid_total_seconds"],
+            used_seconds=quota["paid_used_seconds"],active_until=datetime.fromisoformat(quota["active_until"].removesuffix("Z")))
+        caption = subscriber_caption(summary,user.welcome_seconds,quota["plan_name"] or "Совёнок",
+            quota["daily_remaining_seconds"],quota["future_paid_seconds"])
+    else:
+        caption=NEW_USER_WELCOME
     image = SUBSCRIBER_WELCOME_IMAGE if active else UNSUBSCRIBED_WELCOME_IMAGE
     markup = main_menu(is_admin=is_admin, has_subscription=active) if is_admin or active else new_user_menu()
     await session.commit()

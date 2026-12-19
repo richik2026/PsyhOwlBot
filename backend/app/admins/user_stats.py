@@ -9,6 +9,8 @@ from app.users.models import User
 from app.subscriptions.models import Subscription
 from app.sales.models import Sale
 from app.miniapp.models import VoiceCall
+from app.miniapp.entitlements import balances
+from app.payments.tribute.models import PaidPackage, TributePurchase
 
 
 def finite_setting(key, default, upper):
@@ -70,19 +72,35 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
             revenues[uid][currency] = revenues[uid].get(currency, Decimal(0)) + Decimal(amount or 0)
     rate, fee = pricing()
     now = datetime.utcnow()
+    package_map = {uid:[] for uid in ids}
+    lifetime_usage = {}
+    if ids:
+        lifetime_usage = dict((await session.execute(select(PaidPackage.user_id,func.coalesce(func.sum(PaidPackage.used_seconds),0))
+            .where(PaidPackage.user_id.in_(ids)).group_by(PaidPackage.user_id))).all())
+    if ids:
+        packages = (await session.scalars(select(PaidPackage).join(TributePurchase,TributePurchase.id==PaidPackage.purchase_id)
+            .where(PaidPackage.user_id.in_(ids),PaidPackage.ends_at>now,TributePurchase.refunded_at.is_(None)))).all()
+        for package in packages:
+            package_map[package.user_id].append(package)
     users = []
     for user, sub, admin_tg, admin_name, admin_tag in rows:
-        active = bool(sub and sub.active_until > now)
-        total_paid = max(0, sub.total_seconds) if sub else 0
-        used_paid = max(0, min(total_paid, sub.used_seconds)) if sub else 0
-        left = total_paid-used_paid if active else 0
-        free = max(0, user.welcome_seconds)
+        quota=balances(user,sub,now,package_map[user.id])
+        active=quota["has_subscription"]
+        total_paid=quota["paid_total_seconds"]
+        used_paid=quota["paid_used_seconds"]
+        left=quota["paid_seconds"]
+        if not active and sub:
+            # Preserve visibility of historical legacy usage.
+            total_paid=max(0,sub.total_seconds)
+            used_paid=max(0,min(total_paid,sub.used_seconds))
+        free=quota["welcome_seconds"]
         spent = int(seconds.get(user.id, 0))
         users.append({'telegram_id':str(user.telegram_id), 'name':user.first_name, 'username':user.username,
             'registered_at':user.created_at.isoformat()+'Z', 'active':active, 'paid_total_seconds':total_paid,
             'paid_used_seconds':used_paid, 'paid_remaining_seconds':left, 'welcome_seconds':free,
             'remaining_seconds':left+free, 'spoken_seconds':spent,
-            'active_until':sub.active_until.isoformat()+'Z' if active else None,
+            'active_until':quota['active_until'], 'plan_name':quota['plan_name'], 'future_paid_seconds':quota['future_paid_seconds'],
+            'paid_spent_recorded_seconds':int(lifetime_usage.get(user.id,0))+(max(0,sub.used_seconds) if sub else 0),
             'referrer':{'telegram_id':str(admin_tg), 'name':admin_name, 'username':admin_tag} if admin_tg is not None else None,
             **financial_summary(spent, revenues[user.id], rate, fee)})
     return {'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',

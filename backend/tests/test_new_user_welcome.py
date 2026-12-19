@@ -37,6 +37,8 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(start, "ensure_whitelist_admin", new=AsyncMock(return_value=admin)),
             patch.object(start, "get_or_create_user", new=AsyncMock(return_value=(SimpleNamespace(id=1, welcome_seconds=1500), created))),
             patch.object(start, "get_subscription", new=AsyncMock(return_value=subscription)),
+            patch.object(start, "packages_for", new=AsyncMock(return_value=[])),
+            patch.object(start, "day_for", new=AsyncMock(return_value=None)),
         ):
             await start.start_handler(message, session)
         session.commit.assert_awaited_once()

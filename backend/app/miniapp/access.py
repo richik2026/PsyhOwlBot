@@ -8,7 +8,7 @@ from app.users.service import get_or_create_user
 from app.subscriptions.models import Subscription
 import os
 
-WELCOME_SECONDS = 1500
+from app.miniapp.entitlements import WELCOME_SECONDS, balances, packages_for, day_for
 
 def authenticate(init_data):
     uid = verified_user_id(init_data, os.getenv("BOT_TOKEN", ""))
@@ -28,12 +28,3 @@ async def subscription_for(session, user_id, lock=False):
     stmt = select(Subscription).where(Subscription.user_id == user_id)
     return await session.scalar(stmt.with_for_update() if lock else stmt)
 
-def balances(user, subscription, now=None):
-    now = now or datetime.utcnow()
-    active = bool(subscription and subscription.active_until > now)
-    paid = max(0, subscription.total_seconds - subscription.used_seconds) if active else 0
-    free = max(0, user.welcome_seconds)
-    return {"has_subscription": active, "remaining_seconds": paid+free,
-            "welcome_seconds": free, "paid_seconds": paid,
-            "total_seconds": (subscription.total_seconds if active else 0) + WELCOME_SECONDS,
-            "active_until": subscription.active_until.isoformat()+"Z" if active else None}

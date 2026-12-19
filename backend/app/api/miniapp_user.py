@@ -11,12 +11,14 @@ from sqlalchemy import select, func, delete
 from sqlalchemy.dialects.postgresql import insert
 
 from app.api.miniapp_admin import AuthRequest, find_admin
+from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.database.session import AsyncSessionLocal
-from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances
+from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai
 from app.settings.models import Setting
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
+from app.payments.tribute.catalog import checkout_urls
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
 DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
@@ -88,14 +90,20 @@ async def profile(payload: CalendarRequest, response: Response):
             func.coalesce(func.sum(VoiceCall.seconds), 0)).where(
                 VoiceCall.user_id == user.id, VoiceCall.seconds > 0))).one()
         prefs = pref_data(await get_pref(session, user.id))
-        return {**balances(user, sub), "is_admin": bool(admin), "first_name": user.first_name,
+        now = datetime.utcnow()
+        packages = await packages_for(session,user.id,now)
+        day = await day_for(session,user.id,now)
+        quota = balances(user,sub,now,packages,day.seconds if day else 0)
+        urls = await checkout_urls(owner=uid==MAIN_ADMIN_TELEGRAM_ID)
+        return {**quota, "is_admin": bool(admin), "first_name": user.first_name,
             "since": started.isoformat(), "today": today.isoformat(),
             "call_count": count, "spoken_seconds": seconds,
             "history": [{"at": r.started_at.isoformat()+"Z", "seconds": r.seconds} for r in rows],
             "moods": await mood_entries(session, user.id, started, today),
             "preferences": prefs, "ai_available": bool(os.getenv("OPENAI_API_KEY")),
             "chat_available": bool(os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_CHAT_ENABLED")=="true"),
-            "checkout_url": TRIBUTE_URL if checkout_enabled() else None,
+            "checkout_url": TRIBUTE_URL if checkout_enabled() and os.getenv("TRIBUTE_SUBSCRIPTION_ID") and os.getenv("TRIBUTE_PERIOD_ID") else None,
+            "checkout_urls": urls,
             "plan_minutes": 3600}
 
 @router.post("/mood")
@@ -163,7 +171,7 @@ async def chat(payload: TextRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         sub = await subscription_for(session, user.id)
-        if not balances(user, sub)["remaining_seconds"]:
+        if not balances(user, sub, packages=await packages_for(session,user.id))["remaining_seconds"]:
             raise HTTPException(402, "Минуты общения закончились")
         if not os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_CHAT_ENABLED") != "true":
             raise HTTPException(503, "Чат пока недоступен")

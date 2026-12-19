@@ -18,6 +18,7 @@ from app.sales.models import Sale
 from app.users.models import User
 from app.admins.user_stats import user_statistics
 from app.referrals.service import get_or_create_admin_referral, build_referral_url
+from app.payments.tribute.catalog import merchant_status
 
 router = APIRouter(prefix="/miniapp/admin", tags=["miniapp-admin"])
 MAX_TELEGRAM_ID = (1 << 52) - 1
@@ -127,6 +128,7 @@ async def dashboard(payload: AuthRequest, response: Response):
         await session.commit()
         return {
             "referral_url": referral_url,
+            "tribute_status": await merchant_status() if telegram_id==MAIN_ADMIN_TELEGRAM_ID else None,
             "role": admin.role,
             "can_add": telegram_id == MAIN_ADMIN_TELEGRAM_ID,
             "invited": invited,

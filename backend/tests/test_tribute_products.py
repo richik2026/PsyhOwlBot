@@ -1,0 +1,123 @@
+"""No real network, money, or user accounts are used by these tests."""
+import hashlib
+import hmac
+import json
+import os
+import unittest
+from datetime import datetime,timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock,patch
+from uuid import uuid4
+
+os.environ.setdefault("DATABASE_URL","postgresql+asyncpg://test:test@localhost/test")
+from app.payments.tribute.catalog import PLANS,verified_products,checkout_urls
+from app.api import tribute
+from app.miniapp.entitlements import balances
+from app.miniapp.voice_ledger import claim,reserve,finish
+
+def raw(plan,index):
+    return {"id":index,"type":"digital","status":"approved","currency":"RUB",
+        "amount":plan.rub_kopecks,"starsAmountEnabled":True,"starsAmount":1234,
+        "link":"https://t.me/tribute/app?startapp=p"+plan.link_code,
+        "webLink":"https://web.tribute.tg/p/"+plan.link_code,
+        "description":"180 часов" if plan.code=="premium" else ""}
+ROWS=[raw(p,i+101) for i,p in enumerate(PLANS.values())]
+CATALOG=verified_products(ROWS)
+
+class CatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exact_links_and_closed_checkout(self):
+        self.assertEqual(len(CATALOG),3)
+        bad=dict(ROWS[2],description="Доступно 200 часов")
+        self.assertNotIn("premium",verified_products([bad]))
+        self.assertEqual(verified_products([dict(ROWS[0],amount=1)]),{})
+        self.assertEqual(verified_products([dict(ROWS[0],starsAmountEnabled=False)]),{})
+        self.assertEqual(verified_products([dict(ROWS[0],link="https://invalid.example")]),{})
+        with patch.dict(os.environ,{"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"false","TRIBUTE_TEST_CHECKOUT":"true","TRIBUTE_PREMIUM_ENABLED":"false"}),patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=CATALOG)):
+            self.assertEqual(await checkout_urls(False),{})
+            self.assertEqual(await checkout_urls(True),{"intro":"https://t.me/tribute/app?startapp=pOJY"})
+        with patch.dict(os.environ,{"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"true","TRIBUTE_PREMIUM_ENABLED":"true"}),patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=CATALOG)):
+            self.assertEqual(len(await checkout_urls(False)),3)
+
+    def test_quota_future_periods_and_daily_limit(self):
+        now=datetime.utcnow()
+        p=lambda start,end:SimpleNamespace(plan="premium",starts_at=now+timedelta(days=start),ends_at=now+timedelta(days=end),total_seconds=216000,used_seconds=0)
+        data=balances(SimpleNamespace(welcome_seconds=1500),None,now,[p(-1,29),p(29,59),p(59,89)],7200)
+        self.assertEqual(data["paid_seconds"],216000)
+        self.assertEqual(data["future_paid_seconds"],432000)
+        self.assertEqual(data["call_available_seconds"],0)
+        self.assertEqual(data["remaining_seconds"],217500)
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
+class PaymentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_digital_payment_idempotency_daily_and_refund(self):
+        from fastapi import HTTPException, Response
+        import httpx
+        from sqlalchemy import select
+        from admin_api import app
+        from app.database.engine import engine
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        from app.api import miniapp_user
+        from app.payments.tribute.models import PaidPackage,VoiceDay
+        from app.miniapp.entitlements import moscow_day
+        from app.sales.models import Sale
+        from test_miniapp_production import signed,TOKEN
+        self.addAsyncCleanup(engine.dispose)
+        uid=120000000000+uuid4().int%1000000000
+        purchase=uuid4().int%1000000000+1000000000
+        secret="synthetic-tribute-key"
+        def event(name,product,amount,pid):
+            return {"name":name,"payload":{"telegram_user_id":uid,"product_id":product,
+                "purchase_id":pid,"amount":amount,"currency":"rub"}}
+        with patch.dict(os.environ,{"BOT_TOKEN":TOKEN,"TRIBUTE_API_KEY":secret,
+              "TRIBUTE_PREMIUM_ENABLED":"true","TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"false","TRIBUTE_TEST_CHECKOUT":"false"}),patch.object(tribute,"catalog",new=AsyncMock(return_value=CATALOG)):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+                async def post(e,valid=True):
+                    body=json.dumps(e).encode()
+                    signature=hmac.new(secret.encode(),body,hashlib.sha256).hexdigest() if valid else "wrong"
+                    return await client.post("/tribute/webhook",content=body,headers={"trbt-signature":signature})
+                auth=miniapp_user.CalendarRequest(init_data=signed(uid),timezone="Europe/Moscow")
+                async def profile():
+                    return await miniapp_user.profile(auth,Response())
+                e=event("new_digital_product",103,1299000,purchase)
+                self.assertEqual((await post(e,False)).status_code,403)
+                self.assertEqual((await post(event("new_digital_product",103,1,purchase))).status_code,422)
+                self.assertEqual((await post(e)).json()["status"],"ok")
+                self.assertEqual((await post(e)).json()["status"],"already_processed")
+                p=await profile()
+                self.assertEqual(p["paid_seconds"],216000)
+                self.assertEqual(p["future_paid_seconds"],432000)
+                self.assertEqual(p["call_available_seconds"],7200)
+                async with AsyncSessionLocal() as db:
+                    u=await get_user_by_telegram_id(db,uid)
+                    user_id=u.id
+                    self.assertIsNone(u.referrer_admin_id)
+                    u.welcome_seconds=0
+                    db.add(VoiceDay(user_id=user_id,day=moscow_day(datetime.utcnow()),seconds=7195))
+                    await db.commit()
+                call=await claim(user_id)
+                first=await reserve(user_id,call)
+                self.assertEqual(first[:2],(0,5))
+                self.assertEqual((await reserve(user_id,call))[:2],(0,0))
+                await finish(user_id,call)
+                with self.assertRaises(HTTPException) as ctx:
+                    await claim(user_id)
+                self.assertEqual(ctx.exception.status_code,429)
+                refund=event("digital_product_refunded",103,1299000,purchase)
+                self.assertEqual((await post(refund)).json()["status"],"refunded")
+                self.assertEqual((await post(refund)).json()["status"],"already_processed")
+                self.assertFalse((await profile())["has_subscription"])
+                self.assertEqual((await post(e)).json()["status"],"already_processed")
+                # Refund arriving ahead of a purchase never grants access later.
+                other=purchase+1
+                self.assertEqual((await post(event("digital_product_refunded",101,39900,other))).json()["status"],"refunded")
+                self.assertEqual((await post(event("new_digital_product",101,39900,other))).json()["status"],"already_processed")
+                self.assertEqual((await profile())["paid_seconds"],0)
+                # Independent new intro grants 25 minutes, even after a Premium refund.
+                self.assertEqual((await post(event("new_digital_product",101,39900,other+1))).json()["status"],"ok")
+                self.assertEqual((await profile())["paid_seconds"],1500)
+                async with AsyncSessionLocal() as db:
+                    sales=(await db.scalars(select(Sale).where(Sale.user_id==user_id))).all()
+                    self.assertEqual(sum(s.amount for s in sales),399)
+                    packages=(await db.scalars(select(PaidPackage).where(PaidPackage.user_id==user_id))).all()
+                    self.assertEqual(len(packages),4)
