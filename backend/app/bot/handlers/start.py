@@ -1,4 +1,5 @@
 from datetime import datetime
+from html import escape
 
 from aiogram import F, Router
 from aiogram.filters import CommandStart
@@ -77,21 +78,21 @@ async def start_handler(message: Message, session: AsyncSession):
         )
         return
 
-    name = message.from_user.first_name or message.from_user.username or "друг"
+    name = escape(message.from_user.first_name or message.from_user.username or "друг")
 
     if is_admin:
-        hours = "2222"
-        finish = "Никогда"
+        hours = str(getattr(user, "welcome_seconds", 1500) // 60 + (remaining_seconds(subscription) // 60 if has_active_access(subscription) else 0))
+        finish = f"{max(0, (subscription.active_until - datetime.utcnow()).days)} дней" if has_active_access(subscription) else "нет активной подписки"
     else:
-        hours = str(remaining_seconds(subscription) // 3600)
+        hours = str((remaining_seconds(subscription) + getattr(user, "welcome_seconds", 1500)) // 60)
         finish = f"{max(0, (subscription.active_until - datetime.utcnow()).days)} дней"
 
     text = (
         f"<b>Добро пожаловать, {name}</b>! 🦉\n\n"
         "Меня зовут Криш, и я очень рад приветствовать тебя 🫂\n"
         "━━━━━━━━━━━━━━\n"
-        "🔶 Подписка: <u><i>Активна</i></u>✅\n"
-        f"🔶 Доступно: <u><i>{hours} часов</i></u> разговора со мной ⌛️\n"
+        f"🔶 Подписка: <u><i>{'Активна' if has_active_access(subscription) else 'Нет подписки'}</i></u>\n"
+        f"🔶 Доступно: <u><i>{hours} минут</i></u> разговора со мной ⌛️\n"
         "━━━━━━━━━━━━━━\n"
         f"Подписка закончится через: <u><i>{finish}</i></u>. 🗓"
     )
@@ -112,7 +113,7 @@ async def welcome_help(callback: CallbackQuery):
         "Если тебе трудно начать, попробуй назвать то, что чувствуешь, "
         "рассказать о своём дне или подумать, чего тебе сейчас не хватает.\n\n"
         "В Mini App можно познакомиться с дневником эмоций и практиками поддержки. "
-        "Голосовое общение и долговременная память ещё в разработке.\n\n"
+        "Голосовое общение доступно при подключении ИИ и наличии минут.\n\n"
         "Я не заменяю профессионального психолога.",
         parse_mode="HTML",
         reply_markup=new_user_menu(),
@@ -132,3 +133,4 @@ async def welcome_about(callback: CallbackQuery):
         parse_mode="HTML",
         reply_markup=new_user_menu(),
     )
+

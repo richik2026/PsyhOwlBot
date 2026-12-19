@@ -1,0 +1,221 @@
+"""Signed Telegram Mini App endpoints. All user data scoped to authenticated ID."""
+import hashlib
+import json
+import os
+from datetime import datetime, date, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import Field
+from sqlalchemy import select, func, delete
+from sqlalchemy.dialects.postgresql import insert
+
+from app.api.miniapp_admin import AuthRequest, find_admin
+from app.database.session import AsyncSessionLocal
+from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances
+from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
+from app.miniapp.ai import ask_ai
+from app.settings.models import Setting
+from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
+
+router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
+DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
+DEFAULT_STYLE = {"voice":"alloy", "style":"Заботливый"}
+
+class CalendarRequest(AuthRequest):
+    timezone: str = Field(default="UTC", max_length=100)
+
+class MoodRequest(CalendarRequest):
+    day: date
+    mood: int = Field(ge=0, le=4)
+
+class TextRequest(AuthRequest):
+    text: str = Field(min_length=1, max_length=3000)
+
+class PrefRequest(AuthRequest):
+    name: str = Field(default="", max_length=60)
+    interests: str = Field(default="", max_length=500)
+    activity: str = Field(default="", max_length=500)
+    traits: str = Field(default="", max_length=500)
+    analysis: bool = True
+
+class StyleRequest(AuthRequest):
+    voice: str
+    style: str
+
+def local_dates(user, tz):
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, "Некорректный часовой пояс") from None
+    return user.created_at.replace(tzinfo=timezone.utc).astimezone(zone).date(), datetime.now(zone).date()
+
+async def register(session, payload, response):
+    response.headers["Cache-Control"] = "no-store"
+    uid, info = authenticate(payload.init_data)
+    user = await registered_user(session, uid, info)
+    await session.commit()
+    return uid, user
+
+async def get_pref(session, user_id):
+    return await session.get(MiniappPreferences, user_id, populate_existing=True)
+
+async def get_style(session):
+    obj = await session.scalar(select(Setting).where(Setting.key == "miniapp.voice_style"))
+    return {**DEFAULT_STYLE, **json.loads(obj.value)} if obj else DEFAULT_STYLE.copy()
+
+def pref_data(row):
+    return {**DEFAULT_PREFS, **json.loads(row.data)} if row else DEFAULT_PREFS.copy()
+
+async def mood_entries(session, user_id, start=None, end=None):
+    stmt = select(MoodEntry).where(MoodEntry.user_id == user_id)
+    if start: stmt = stmt.where(MoodEntry.day >= start)
+    if end: stmt = stmt.where(MoodEntry.day <= end)
+    items = (await session.scalars(stmt.order_by(MoodEntry.day))).all()
+    return [{"day": m.day.isoformat(), "mood": m.mood} for m in items]
+
+@router.post("/profile")
+async def profile(payload: CalendarRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        uid, user = await register(session, payload, response)
+        admin = await find_admin(session, uid)
+        started, today = local_dates(user, payload.timezone)
+        sub = await subscription_for(session, user.id)
+        rows = (await session.scalars(select(VoiceCall).where(
+            VoiceCall.user_id == user.id, VoiceCall.seconds > 0
+        ).order_by(VoiceCall.started_at.desc()).limit(50))).all()
+        count, seconds = (await session.execute(select(func.count(VoiceCall.id),
+            func.coalesce(func.sum(VoiceCall.seconds), 0)).where(
+                VoiceCall.user_id == user.id, VoiceCall.seconds > 0))).one()
+        prefs = pref_data(await get_pref(session, user.id))
+        return {**balances(user, sub), "is_admin": bool(admin), "first_name": user.first_name,
+            "since": started.isoformat(), "today": today.isoformat(),
+            "call_count": count, "spoken_seconds": seconds,
+            "history": [{"at": r.started_at.isoformat()+"Z", "seconds": r.seconds} for r in rows],
+            "moods": await mood_entries(session, user.id, started, today),
+            "preferences": prefs, "ai_available": bool(os.getenv("OPENAI_API_KEY")),
+            "chat_available": bool(os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_CHAT_ENABLED")=="true"),
+            "checkout_url": TRIBUTE_URL if checkout_enabled() else None,
+            "plan_minutes": 3600}
+
+@router.post("/mood")
+async def set_mood(payload: MoodRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        started, today = local_dates(user, payload.timezone)
+        if not started <= payload.day <= today:
+            raise HTTPException(422, "Можно отмечать только дни с момента регистрации")
+        stmt = insert(MoodEntry).values(user_id=user.id, day=payload.day, mood=payload.mood)
+        await session.execute(stmt.on_conflict_do_update(
+            index_elements=[MoodEntry.user_id, MoodEntry.day], set_={"mood": payload.mood}))
+        await session.commit()
+        return {"moods": await mood_entries(session, user.id, started, today)}
+
+async def rate_limit(session, user_id, field, seconds):
+    await lock_user(session, user_id)
+    pref = await get_pref(session, user_id)
+    if pref is None:
+        pref = MiniappPreferences(user_id=user_id, data="{}")
+        session.add(pref)
+    now = datetime.utcnow()
+    last = getattr(pref, field)
+    if last and (now-last).total_seconds() < seconds:
+        raise HTTPException(429, "Попробуй чуть позже")
+    setattr(pref, field, now)
+    await session.commit()
+
+@router.post("/note")
+async def note(payload: CalendarRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        if not pref_data(await get_pref(session, user.id))["analysis"]:
+            raise HTTPException(403, "Включи анализ настроения в настройках")
+        started, today = local_dates(user, payload.timezone)
+        entries = (await mood_entries(session, user.id, started, today))[-30:]
+        if not entries:
+            return {"note": None}
+        signature = hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+        cached = await session.get(MoodNote, user.id)
+        if cached and cached.fingerprint == signature:
+            return {"note": cached.note}
+        if not os.getenv("OPENAI_API_KEY"):
+            raise HTTPException(503, "Анализ настроения пока недоступен")
+        await rate_limit(session, user.id, "last_note_at", 120)
+        # Only dated mood ratings, no identity, transcripts, or profile details.
+        prompt = "Отметки (0 — очень грустно, 4 — отлично): " + json.dumps(entries, ensure_ascii=False)
+        answer = await ask_ai(prompt, "Ты Совёнок Криш, ИИ-компаньон. Напиши 2-3 тёплых коротких "
+            "предложения по фактическим отметкам настроения. Если данных мало, скажи об этом. "
+            "Не придумывай причины, события, черты личности и диагнозы. Не делай медицинских заключений. "
+            "Предложи один мягкий вопрос или нейтральное наблюдение. Отвечай на русском.")
+        await lock_user(session, user.id)
+        current = (await mood_entries(session, user.id, started, today))[-30:]
+        if current != entries or not pref_data(await get_pref(session, user.id))["analysis"]:
+            raise HTTPException(409, "Отметки изменились. Обнови заметку.")
+        stmt = insert(MoodNote).values(user_id=user.id, fingerprint=signature, note=answer,
+            generated_at=datetime.utcnow())
+        await session.execute(stmt.on_conflict_do_update(index_elements=[MoodNote.user_id],
+            set_={"fingerprint":signature, "note":answer, "generated_at":datetime.utcnow()}))
+        await session.commit()
+        return {"note":answer}
+
+@router.post("/chat")
+async def chat(payload: TextRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        sub = await subscription_for(session, user.id)
+        if not balances(user, sub)["remaining_seconds"]:
+            raise HTTPException(402, "Минуты общения закончились")
+        if not os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_CHAT_ENABLED") != "true":
+            raise HTTPException(503, "Чат пока недоступен")
+        await rate_limit(session, user.id, "last_chat_at", 15)
+    return {"text": await ask_ai(payload.text)}
+
+@router.post("/preferences")
+async def preferences(payload: PrefRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        await lock_user(session, user.id)
+        data = payload.model_dump(exclude={"init_data"})
+        stmt = insert(MiniappPreferences).values(user_id=user.id, data=json.dumps(data, ensure_ascii=False))
+        await session.execute(stmt.on_conflict_do_update(index_elements=[MiniappPreferences.user_id],
+            set_={"data":json.dumps(data, ensure_ascii=False)}))
+        if not data["analysis"]:
+            await session.execute(delete(MoodNote).where(MoodNote.user_id == user.id))
+        await session.commit()
+        return {"preferences":data}
+
+@router.post("/clear")
+async def clear(payload: AuthRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        await lock_user(session, user.id)
+        for obj in (MoodNote, MoodEntry):
+            await session.execute(delete(obj).where(obj.user_id == user.id))
+        pref = await get_pref(session, user.id)
+        if pref: pref.data = "{}"
+        # Financial/usage ledger and registration survive clearing personal diary.
+        await session.commit()
+        return {"ok":True}
+
+@router.post("/style")
+async def style(payload: AuthRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        uid, _ = await register(session, payload, response)
+        if not await find_admin(session, uid):
+            raise HTTPException(403, "Недостаточно прав")
+        return await get_style(session)
+
+@router.post("/style/save")
+async def save_style(payload: StyleRequest, response: Response):
+    if payload.voice not in {"alloy","coral","ash","sage"} or payload.style not in {"Заботливый","Спокойный","Дружелюбный"}:
+        raise HTTPException(422, "Некорректная настройка")
+    async with AsyncSessionLocal() as session:
+        uid, _ = await register(session, payload, response)
+        if not await find_admin(session, uid):
+            raise HTTPException(403, "Недостаточно прав")
+        value = json.dumps({"voice":payload.voice,"style":payload.style}, ensure_ascii=False)
+        stmt = insert(Setting).values(key="miniapp.voice_style", value=value, updated_at=datetime.utcnow())
+        await session.execute(stmt.on_conflict_do_update(index_elements=[Setting.key],
+            set_={"value":value,"updated_at":datetime.utcnow()}))
+        await session.commit()
+        return {"voice":payload.voice,"style":payload.style}

@@ -1,20 +1,15 @@
 from aiogram import Router, F
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import InlineKeyboardMarkup, Message
+from app.bot.keyboards.main import purchase_button
+from app.payments.tribute.config import checkout_enabled
 
 router = Router()
 
-TRIBUTE_URL = "https://t.me/tribute/app?startapp=s12Ac"
-
-
 @router.message(F.text == "💳 Подписка")
 async def subscription_handler(message: Message) -> None:
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="🤍 Активировать подписку", url=TRIBUTE_URL)]
-        ]
-    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[purchase_button("🤍 Оформить подписку")]])
     await message.answer(
-        "🤍 Открой доступ к 60 часам разговоров с Кришем на целый месяц!"
-        "🦉 Общайся с настоящим психологическим другом обученным на материалах лучших мировых университетов и не переплачивай деньги психологам!",
+        "Совёнок Plus — 60 часов голосового общения в месяц."
+        + (" Оплата временно недоступна." if not checkout_enabled() else ""),
         reply_markup=keyboard,
     )

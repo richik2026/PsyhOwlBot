@@ -19,3 +19,6 @@ __all__ = [
     "Subscription",
     "SupportMessage",
 ]
+
+
+from app.miniapp.models import MoodEntry, VoiceCall, MoodNote, MiniappPreferences

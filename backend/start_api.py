@@ -61,7 +61,7 @@ def main():
                 os.execv(
                     sys.executable,
                     [sys.executable, "-m", "uvicorn", "admin_api:app",
-                     "--host", "0.0.0.0", "--port", "8000", "--no-access-log"],
+                     "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--no-access-log"],
                 )
             log(f"Migrations failed (exit code {result.returncode}); retrying in {RETRY_SECONDS}s")
         except subprocess.TimeoutExpired as exc:
@@ -72,3 +72,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

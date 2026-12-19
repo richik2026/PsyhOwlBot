@@ -1,0 +1,135 @@
+"""Integration with isolated PostgreSQL; no live Telegram, OpenAI or Tribute calls."""
+import hashlib
+import hmac
+import json
+import os
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from urllib.parse import urlencode
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+from fastapi import HTTPException, Response
+from app.api import miniapp_user as api
+from app.api.tribute import parse_purchase, verify_signature
+from app.miniapp.access import balances
+from app.miniapp.voice_ledger import allocation, claim, reserve, finish
+
+TOKEN = "synthetic-ci-token"
+
+def signed(uid):
+    data = {"auth_date": str(int(time.time())), "user": json.dumps({"id":uid,"first_name":"Тест"})}
+    check = "\n".join(f"{key}={value}" for key,value in sorted(data.items()))
+    secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    data["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(data)
+
+class BalanceTests(unittest.TestCase):
+    def test_trial_and_paid_separate(self):
+        u=SimpleNamespace(welcome_seconds=1500)
+        self.assertEqual(balances(u,None)["remaining_seconds"],1500)
+        self.assertFalse(balances(u,None)["has_subscription"])
+        s=SimpleNamespace(active_until=datetime.utcnow()+timedelta(days=30),total_seconds=216000,used_seconds=60)
+        self.assertEqual(balances(u,s)["remaining_seconds"],217440)
+        s.active_until=datetime.utcnow()-timedelta(seconds=1)
+        self.assertEqual(balances(u,s)["remaining_seconds"],1500)
+    def test_exact_limit(self):
+        self.assertEqual(allocation(2,0,10),(2,0))
+        self.assertEqual(allocation(7,22,10),(7,3))
+        self.assertEqual(allocation(0,0,10),(0,0))
+    def test_webhook_signed_and_scoped(self):
+        body=b'{"test":1}'
+        sig=hmac.new(b"secret",body,hashlib.sha256).hexdigest()
+        self.assertTrue(verify_signature(body,sig,"secret"))
+        self.assertFalse(verify_signature(body,None,"secret"))
+        self.assertFalse(verify_signature(body,sig,""))
+        self.assertFalse(verify_signature(body+b" ",sig,"secret"))
+        e={"name":"new_subscription","payload":{"subscription_id":12,"period_id":34,
+            "telegram_user_id":123,"amount":500000,"currency":"rub","expires_at":"2030-01-01T00:00:00Z"}}
+        result=parse_purchase(e,"12","34")
+        self.assertEqual(result[1],5000)
+        self.assertIsNone(parse_purchase(e,"99","34"))
+        e["name"]="renewed_subscription"
+        self.assertEqual(parse_purchase(e,"12","34")[-1],result[-1])
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
+class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from app.database.engine import engine
+        self.addAsyncCleanup(engine.dispose)
+        self.uid=10000000000+int(time.time_ns()%10000000000)
+        self.auth=signed(self.uid)
+        self.env=patch.dict(os.environ, {"BOT_TOKEN":TOKEN})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.payload=api.CalendarRequest(init_data=self.auth,timezone="UTC")
+    async def profile(self):
+        return await api.profile(self.payload, Response())
+    async def test_real_account_mood_and_admin(self):
+        a=await self.profile()
+        self.assertEqual(a["welcome_seconds"],1500)
+        self.assertEqual(a["moods"],[])
+        self.assertFalse(a["is_admin"])
+        self.assertEqual(a["since"],a["today"])
+        with self.assertRaises(HTTPException) as ctx:
+            await api.set_mood(api.MoodRequest(init_data=self.auth,day="2000-01-01",mood=4),Response())
+        self.assertEqual(ctx.exception.status_code,422)
+        await api.set_mood(api.MoodRequest(init_data=self.auth,day=a["today"],mood=2),Response())
+        self.assertEqual((await self.profile())["moods"],[{"day":a["today"],"mood":2}])
+        with self.assertRaises(HTTPException) as ctx:
+            await api.save_style(api.StyleRequest(init_data=self.auth,voice="alloy",style="Спокойный"),Response())
+        self.assertEqual(ctx.exception.status_code,403)
+        with patch.dict(os.environ,{"OPENAI_API_KEY":"synthetic"}),patch.object(api,"ask_ai",new=AsyncMock(return_value="Наблюдение по отметке.")) as ai:
+            result=await api.note(self.payload,Response())
+            self.assertEqual(result["note"],"Наблюдение по отметке.")
+            self.assertIn('"mood": 2',ai.call_args.args[0])
+            self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
+            self.assertEqual(ai.await_count,1)
+    async def test_voice_accounting_and_no_regrant(self):
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        a=await self.profile()
+        async with AsyncSessionLocal() as db:
+            user=await get_user_by_telegram_id(db,self.uid)
+            user_id=user.id
+            user.welcome_seconds=12
+            await db.commit()
+        call=await claim(user_id)
+        with self.assertRaises(HTTPException) as ctx:
+            await claim(user_id)
+        self.assertEqual(ctx.exception.status_code,409)
+        x=await reserve(user_id,call)
+        self.assertEqual(x[:2],(10,0))
+        self.assertEqual((await reserve(user_id,call))[:2],(2,0))
+        self.assertEqual((await reserve(user_id,call))[:2],(0,0))
+        await finish(user_id,call)
+        a=await self.profile()
+        self.assertEqual(a["remaining_seconds"],0)
+        self.assertEqual(a["spoken_seconds"],12)
+        with self.assertRaises(HTTPException) as ctx:
+            await claim(user_id)
+        self.assertEqual(ctx.exception.status_code,402)
+        await api.clear(api.AuthRequest(init_data=self.auth),Response())
+        self.assertEqual((await self.profile())["remaining_seconds"],0)
+    async def test_signed_payment_idempotence(self):
+        import httpx
+        from admin_api import app
+        await self.profile()
+        expiry=(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()
+        event={"name":"new_subscription","payload":{"subscription_id":12,"period_id":34,
+            "telegram_user_id":self.uid,"amount":500000,"currency":"rub","expires_at":expiry}}
+        body=json.dumps(event).encode()
+        sig=hmac.new(b"ci-tribute",body,hashlib.sha256).hexdigest()
+        with patch.dict(os.environ,{"TRIBUTE_API_KEY":"ci-tribute","TRIBUTE_SUBSCRIPTION_ID":"12","TRIBUTE_PERIOD_ID":"34","TRIBUTE_CHECKOUT_ENABLED":"true"}):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+                self.assertEqual((await client.post("/tribute/webhook",content=body)).status_code,403)
+                r=await client.post("/tribute/webhook",content=body,headers={"trbt-signature":sig})
+                self.assertEqual(r.json()["status"],"ok")
+                self.assertEqual((await client.post("/tribute/webhook",content=body,headers={"trbt-signature":sig})).json()["status"],"already_processed")
+            a=await self.profile()
+            self.assertTrue(a["has_subscription"])
+            self.assertEqual(a["paid_seconds"],216000)
+            self.assertEqual(a["welcome_seconds"],1500)
+            self.assertTrue(a["checkout_url"].endswith("s12Ac"))

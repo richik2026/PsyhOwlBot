@@ -16,4 +16,6 @@ class User(Base):
     referrer_admin_id: Mapped[int | None] = mapped_column(
         ForeignKey("admins.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    welcome_seconds: Mapped[int] = mapped_column(Integer, default=1500, server_default="1500", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+

@@ -1,4 +1,4 @@
-"""Private admin API entry point; no payment webhook is exposed here."""
+"""Production Mini App API."""
 import os
 
 from fastapi import FastAPI, HTTPException
@@ -8,6 +8,9 @@ from sqlalchemy import text
 import app.database.models
 from app.database.session import AsyncSessionLocal
 from app.api.miniapp_admin import router
+from app.api.miniapp_user import router as user_router
+from app.api.miniapp_voice import router as voice_router
+from app.api.tribute import router as tribute_router
 
 app = FastAPI(title="Sovenok Admin API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -19,6 +22,9 @@ app.add_middleware(
     max_age=600,
 )
 app.include_router(router)
+app.include_router(user_router)
+app.include_router(voice_router)
+app.include_router(tribute_router)
 
 
 @app.get("/health")
@@ -31,3 +37,9 @@ async def health():
     except Exception:
         raise HTTPException(503, "Database unavailable") from None
     return {"status": "ok"}
+
+
+
+@app.get("/miniapp/version")
+def miniapp_version():
+    return {"version": "0.8"}
