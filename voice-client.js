@@ -8,13 +8,12 @@ class KrishVoice {
       if(!AC||!navigator.mediaDevices?.getUserMedia)throw Error('На этом устройстве микрофон недоступен. Открой Mini App в Telegram.');
       this.ctx=new AC({latencyHint:'interactive'});
       await this.ctx.resume();
-      this.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+      this.stream=await this.requestMic();
       if(this.closed){this.stream.getTracks().forEach(t=>t.stop());return}
       // Some mobile WebViews suspend the context during the permission dialog.
       if(this.ctx.state!=='running')await this.ctx.resume();
       const track=this.stream.getAudioTracks()[0];
       if(!track||track.readyState!=='live')throw Error('Микрофон недоступен.');
-      track.addEventListener('ended',()=>{if(!this.closed){this.cb.error('Микрофон отключён. Начни разговор заново.');this.finish('error')}});
       if(!this.ctx.audioWorklet)throw Error('Этот браузер не поддерживает голосовой разговор');
       await this.ctx.audioWorklet.addModule('./capture-pcm.js?v=9');
       if(this.closed)return;
@@ -28,6 +27,7 @@ class KrishVoice {
       this.output=this.ctx.createGain();
       this.owlAnalyser=this.ctx.createAnalyser();this.owlAnalyser.fftSize=1024;
       this.output.connect(this.owlAnalyser).connect(this.ctx.destination);
+      this.watchAudio();
       this.startMeters();
       this.nextAudio=this.ctx.currentTime;
       const url=new URL(base);url.protocol='wss:';url.pathname='/miniapp/user/voice';
@@ -46,6 +46,7 @@ class KrishVoice {
                 this.cb.error('Не удалось согласовать формат микрофона. Обнови приложение.');this.finish('error');return;
               }
               captureRate=data.capture_rate??24000;
+              this.lastPCM=performance.now();
               this.capture.port.postMessage({rate:captureRate});
             }
             this.ready=true;clearTimeout(this.timeout);this.cb.balance(data);
@@ -59,6 +60,7 @@ class KrishVoice {
       this.ws.onclose=()=>{if(!this.closed)this.finish('disconnected')};
       this.capture.port.onmessage=e=>{
         if(this.closed||!this.ready||this.ws?.readyState!==WebSocket.OPEN)return;
+        this.lastPCM=performance.now();
         // Never silently cut pieces of a sentence on a congested connection.
         if(this.ws.bufferedAmount+e.data.byteLength>captureRate*2*2){
           this.cb.error('Связь нестабильна, звук задерживается. Начни разговор заново.');this.finish('error');return;
@@ -71,6 +73,89 @@ class KrishVoice {
         }
       };
     }catch(e){if(!this.closed){this.cb.error(e.message||'Не удалось включить микрофон');this.finish('error')}}
+  }
+  requestMic(){
+    return navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  }
+  watchAudio(){
+    this.lastPCM=performance.now();
+    this.wake=()=>this.recover();
+    this.trackEvents=track=>{
+      this.unwatchTrack?.();
+      for(const name of ['ended','mute','unmute'])track.addEventListener(name,this.wake);
+      this.unwatchTrack=()=>{for(const name of ['ended','mute','unmute'])track.removeEventListener(name,this.wake)};
+    };
+    this.trackEvents(this.stream.getAudioTracks()[0]);
+    this.ctx.addEventListener('statechange',this.wake);
+    window.addEventListener('focus',this.wake);
+    window.addEventListener('pageshow',this.wake);
+    document.addEventListener('visibilitychange',this.wake);
+    try{window.Telegram?.WebApp?.onEvent?.('activated',this.wake)}catch{}
+    this.watchdog=setInterval(this.wake,750);
+    this.recover();
+  }
+  unwatchAudio(){
+    clearInterval(this.watchdog);
+    if(!this.wake)return;
+    this.unwatchTrack?.();
+    this.ctx.removeEventListener('statechange',this.wake);
+    window.removeEventListener('focus',this.wake);
+    window.removeEventListener('pageshow',this.wake);
+    document.removeEventListener('visibilitychange',this.wake);
+    try{window.Telegram?.WebApp?.offEvent?.('activated',this.wake)}catch{}
+  }
+  recover(manual=false){
+    if(this.closed||document.hidden||!this.wake)return;
+    const now=performance.now(),track=this.stream.getAudioTracks()[0];
+    const paused=this.ctx.state!=='running';
+    const lost=!track||track.readyState==='ended';
+    if(paused)this.lastPCM=now; // No frames are expected until rendering resumes.
+    const stalled=this.ready&&now-this.lastPCM>1800;
+    const needsMic=!this.muted&&(lost||track.muted||stalled);
+    if(!paused&&!needsMic){
+      this.interruptedAt=null;
+      this.retryAt=0;
+      this.denied=false;
+      if(this.recovery){this.recovery='';this.cb.recovery?.('')}
+      return;
+    }
+    this.interruptedAt??=now;
+    const elapsed=now-this.interruptedAt;
+    const state=elapsed>2400?'tap':'recovering';
+    if(this.recovery!==state){this.recovery=state;this.cb.recovery?.(state)}
+    // Call resume synchronously on a user gesture even if a prior promise is pending.
+    if(paused&&this.ctx.state!=='closed'&&(manual||now>=(this.nextResume||0))){
+      this.nextResume=now+700;
+      this.ctx.resume().catch(()=>{});
+    }
+    if(!needsMic||this.replacing||(!manual&&(this.denied||now<(this.retryAt||0))))return;
+    // Give transient system mute and audio focus loss time to clear on their own.
+    if(!manual&&!lost&&(paused||elapsed<1800))return;
+    this.retryAt=now+5000;
+    this.replaceMic();
+  }
+  async replaceMic(){
+    this.replacing=true;
+    let stream;
+    try{
+      stream=await this.requestMic();
+      if(this.closed||this.muted||document.hidden)return;
+      const track=stream.getAudioTracks()[0];
+      if(!track||track.readyState!=='live')return;
+      const mic=this.ctx.createMediaStreamSource(stream);
+      mic.connect(this.micAnalyser);
+      this.trackEvents(track);
+      this.mic.disconnect();
+      this.stream.getTracks().forEach(t=>t.stop());
+      this.stream=stream;this.mic=mic;stream=null;
+      this.lastPCM=performance.now();
+      this.recover();
+    }catch(error){
+      if(error.name==='NotAllowedError'||error.name==='SecurityError')this.denied=true;
+    }finally{
+      stream?.getTracks().forEach(t=>t.stop());
+      this.replacing=false;
+    }
   }
   // Levels come from the actual microphone and rendered speaker signal,
   // not from queued chunks or the provider's speaking status.
@@ -129,11 +214,12 @@ class KrishVoice {
     this.cb.speaking();source.onended=()=>{this.audioSources.delete(source);if(!this.audioSources.size)this.cb.listening()};
   }
   stopAudio(){for(const source of this.audioSources)try{source.stop()}catch{}this.audioSources.clear();if(this.ctx)this.nextAudio=this.ctx.currentTime;}
-  mute(value){this.muted=value;this.stream?.getAudioTracks().forEach(t=>t.enabled=!value);}
+  mute(value){this.muted=value;this.stream?.getAudioTracks().forEach(t=>t.enabled=!value);this.recover();}
   speaker(value){if(this.output)this.output.gain.value=value?1:0;}
   finish(reason='ended'){
     if(this.closed)return;
     this.closed=true;this.ready=false;clearTimeout(this.timeout);
+    this.unwatchAudio();
     cancelAnimationFrame(this.meterFrame);
     if(this.ws?.readyState===WebSocket.OPEN)try{this.ws.send('end')}catch{}
     try{this.ws?.close()}catch{}

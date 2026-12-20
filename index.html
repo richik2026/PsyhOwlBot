@@ -335,7 +335,7 @@ async function krishBoot(configPromise){
 try{const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();tg?.setHeaderColor('#172b1d');tg?.setBackgroundColor?.('#13261b')}catch{}
 let krishInitialBoot=krishBoot(krishConfigInitial);
 </script>
-<script src="./voice-client.js?v=16"></script><script>/*
+<script src="./voice-client.js?v=19"></script><script>/*
  React v16.0.0
  react.production.min.js
 
@@ -380,13 +380,13 @@ const subscriptionPlans=[
  {id:'premium',name:'Premium',icon:'star',period:'90 дней',minutes:'10 800',quota:'180 часов · по 60 часов каждые 30 дней',price:'12 990 ₽',payment:'за 90 дней · разовая покупка',features:['По 3 600 минут каждые 30 дней','До 120 минут голосом в сутки','Дневник эмоций и ИИ-заметки']}
 ];
 return class App extends React.Component{
- constructor(p){super(p);const directAdmin=/(?:^|[?&])screen=admin(?:&|$)/.test(window.location?.search||'');const directPlus=/(?:^|[?&])screen=plus(?:&|$)/.test(window.location?.search||'');this.state={page:directAdmin?'admin':directPlus?'plus':'home',stack:directAdmin||directPlus?['profile']:[],prefs:{...initial},account:null,accountError:'',startupDone:false,startupError:'',planIndex:0,moodNote:'',noteBusy:false,chatBusy:false,callState:'connecting',voiceError:'',tab:'Неделя',appearance:'Голос',draft:'',muted:false,speaker:true,active:false,seconds:0,toast:'',edit:false,modal:null,menu:false,adminMode:'loading',adminData:null,adminBusy:false,adminError:'',adminTarget:'',adminResult:'',statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''};}
+ constructor(p){super(p);const directAdmin=/(?:^|[?&])screen=admin(?:&|$)/.test(window.location?.search||'');const directPlus=/(?:^|[?&])screen=plus(?:&|$)/.test(window.location?.search||'');this.state={page:directAdmin?'admin':directPlus?'plus':'home',stack:directAdmin||directPlus?['profile']:[],prefs:{...initial},account:null,accountError:'',startupDone:false,startupError:'',planIndex:0,moodNote:'',noteBusy:false,chatBusy:false,recovery:'',callState:'connecting',voiceError:'',tab:'Неделя',appearance:'Голос',draft:'',muted:false,speaker:true,active:false,seconds:0,toast:'',edit:false,modal:null,menu:false,adminMode:'loading',adminData:null,adminBusy:false,adminError:'',adminTarget:'',adminResult:'',statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''};}
  componentDidMount(){
    const tg=window.Telegram?.WebApp;
    try{tg?.ready();tg?.expand();tg?.setHeaderColor('#172b1d');tg?.setBackgroundColor?.('#13261b')}catch{}
    this.timer=setInterval(()=>{if(this.state.active)this.setState(s=>({seconds:s.seconds+1}))},1000);
    this.focusHandler=()=>{if(this.state.startupDone&&!this.state.active&&this.adminBase)this.refreshProfile()};
-   this.pageExit=()=>{this.voice?.finish('ended')};
+   this.pageExit=e=>{if(!e.persisted)this.voice?.finish('ended')};
    window.addEventListener('focus',this.focusHandler);window.addEventListener('pagehide',this.pageExit);
    this.checkAdminAccess();
  }
@@ -417,11 +417,12 @@ return class App extends React.Component{
  beginVoice=()=>{
    if(this.voice&&!this.voice.closed)return;
    const provider=this.state.modal?.provider||'openai';
-   this.setState({modal:null,active:false,seconds:0,muted:false,speaker:true,callState:'connecting',voiceError:''});this.go('call');
+   this.setState({modal:null,active:false,seconds:0,muted:false,speaker:true,recovery:'',callState:'connecting',voiceError:''});this.go('call');
    let voice;
    voice=new KrishVoice({
      balance:data=>{if(this.voice!==voice)return;this.setState(s=>({active:true,seconds:data.seconds,callState:s.callState==='connecting'?'listening':s.callState,account:s.account?{...s.account,remaining_seconds:data.remaining_seconds}:null}))},
      error:msg=>{voice.lastError=msg;this.setState({voiceError:msg})},
+     recovery:recovery=>{if(this.voice===voice)this.setState({recovery})},
      levels:(bars,owl)=>{if(this.voice===voice)this.updateVoiceMeters(bars,owl)},
      speaking:()=>this.setState({callState:'speaking'}),
      listening:()=>this.setState({callState:'listening'}),
@@ -629,6 +630,9 @@ return class App extends React.Component{
  }))),
  h('div',{className:'call-v3-timer'},elapsed),
  h('div',{className:'call-v3-wave','aria-hidden':true},...Array.from({length:39},(_,i)=>h('i',{key:i}))),
+ s.recovery?h('div',{className:'call-v3-copy',role:'status'},
+ s.recovery==='tap'?B('Возобновить звук',()=>this.voice?.recover(true),'secondary'):h('h2',null,'Восстанавливаю звук…'),
+ h('p',null,'Разговор продолжается, минуты расходуются.')):
  h('div',{className:'call-v3-copy'},h('h2',null,s.callState==='connecting'?'Подключаем Совёнка…':s.muted?'Микрофон выключен':s.callState==='speaking'?'Совёнок говорит':'Я тебя слушаю...'),h('p',null,s.callState==='connecting'?'Ожидаем подключения':s.muted?'Включи микрофон, чтобы продолжить.':'Расскажи, что у тебя на душе.')),
  h('div',{className:'call-v3-controls'},control('mic','Микрофон',this.setMute,s.muted,s.muted?'mic-off':'mic'),control('end','Завершить',this.end,false,'hang'),control('sound','Звук',this.setSpeaker,!s.speaker,s.speaker?'sound':'sound-off')),
  h('p',{className:'call-v3-note'},a?'Доступно: '+duration(Math.max(0,a.remaining_seconds-(s.seconds%10))):''))];
