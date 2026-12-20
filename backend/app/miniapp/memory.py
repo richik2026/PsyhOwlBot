@@ -12,8 +12,16 @@ from app.miniapp.memory_rules import MAX_FACTS, SINGLE, clean_fact
 
 async def snapshot(db, user_id):
     consent = await db.get(MemoryConsent, user_id, populate_existing=True)
-    if not consent or not consent.enabled:
-        return {"enabled": False, "revision": consent.revision if consent else 0, "facts": []}
+    if consent is None:
+        await lock_user(db, user_id)
+        consent = await db.get(MemoryConsent, user_id, populate_existing=True)
+        if consent is None:
+            consent = MemoryConsent(user_id=user_id, enabled=True, topics=True, revision=1)
+            db.add(consent)
+            await db.flush()
+            await db.commit()
+    if not consent.enabled:
+        return {"enabled": False, "revision": consent.revision, "facts": []}
     rows = (await db.scalars(select(MemoryFact).where(MemoryFact.user_id == user_id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id).limit(MAX_FACTS))).all()
     return {"enabled": True, "topics": consent.topics, "revision": consent.revision,
