@@ -40,7 +40,11 @@ class KrishVoice {
         if(this.closed)return;
         if(typeof e.data==='string'){
           let data;try{data=JSON.parse(e.data)}catch{return}
+          if(data.type==='renewing'){
+            this.renewing=true;this.stopAudio();this.cb.recovery?.('recovering');return;
+          }
           if(data.type==='ready'||data.type==='balance'){
+            if(this.renewing){this.renewing=false;this.lastPCM=performance.now();this.cb.recovery?.('')}
             if(!this.ready){
               if(data.capture_rate!==undefined&&data.capture_rate!==requestedRate){
                 this.cb.error('Не удалось согласовать формат микрофона. Обнови приложение.');this.finish('error');return;
@@ -59,7 +63,7 @@ class KrishVoice {
       this.ws.onerror=()=>{if(!this.closed){this.cb.error('Соединение с Совёнком недоступно');this.finish('error')}};
       this.ws.onclose=()=>{if(!this.closed)this.finish('disconnected')};
       this.capture.port.onmessage=e=>{
-        if(this.closed||!this.ready||this.ws?.readyState!==WebSocket.OPEN)return;
+        if(this.closed||this.renewing||!this.ready||this.ws?.readyState!==WebSocket.OPEN)return;
         this.lastPCM=performance.now();
         // Never silently cut pieces of a sentence on a congested connection.
         if(this.ws.bufferedAmount+e.data.byteLength>captureRate*2*2){
@@ -105,7 +109,7 @@ class KrishVoice {
     try{window.Telegram?.WebApp?.offEvent?.('activated',this.wake)}catch{}
   }
   recover(manual=false){
-    if(this.closed||document.hidden||!this.wake)return;
+    if(this.closed||this.renewing||document.hidden||!this.wake)return;
     const now=performance.now(),track=this.stream.getAudioTracks()[0];
     const paused=this.ctx.state!=='running';
     const lost=!track||track.readyState==='ended';
