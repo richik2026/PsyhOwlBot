@@ -1,0 +1,46 @@
+import os
+import unittest
+from unittest.mock import patch
+from app.miniapp.voice_provider import connection, voice_available, selected_provider, owner_error
+from app.miniapp.voice_profile import DEFAULT_STYLE, OWNER_ERRORS
+
+class VoiceProviderTests(unittest.TestCase):
+    def config(self, owner):
+        return connection(owner=owner, uid=123, instructions="base", style=DEFAULT_STYLE)
+
+    def test_default_and_non_owner_remain_openai(self):
+        for env in ({}, {"VOICE_OWNER_PROVIDER": "yandex"}):
+            with patch.dict(os.environ, {"OPENAI_API_KEY":"test", **env}, clear=True):
+                c = self.config(False)
+                self.assertEqual(c.provider, "openai")
+                self.assertEqual(c.headers["Authorization"], "Bearer test")
+                self.assertIn("base", c.session["instructions"])
+                if not env:
+                    self.assertEqual(self.config(True).provider, "openai")
+
+    def test_saved_agent_only_for_owner(self):
+        with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex",
+                "YANDEX_CLOUD_API_KEY":"test", "YANDEX_CLOUD_FOLDER_ID":"folder",
+                "YANDEX_VOICE_AGENT_ID":"agent"}, clear=True):
+            self.assertTrue(voice_available(owner=True))
+            self.assertFalse(voice_available(owner=False))
+            c = self.config(True)
+            self.assertEqual(c.model, "gpt://folder/speech-realtime-deepseek-v4-flash")
+            self.assertEqual(c.session["prompt"], {"id":"agent","variables":{}})
+            self.assertEqual(c.headers["Authorization"], "Api-Key test")
+            self.assertEqual(c.headers["x-data-logging-enabled"], "false")
+            self.assertNotIn("instructions", c.session)
+            self.assertNotIn("voice", c.session["audio"]["output"])
+            for direction in ("input", "output"):
+                self.assertEqual(c.session["audio"][direction]["format"]["rate"], 24000)
+
+    def test_missing_agent_fails_closed(self):
+        with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex", "OPENAI_API_KEY":"test"}, clear=True):
+            self.assertEqual(selected_provider(owner=True), "yandex")
+            self.assertFalse(voice_available(owner=True))
+            with self.assertRaises(ValueError):
+                self.config(True)
+
+    def test_owner_errors_identify_provider(self):
+        self.assertIn("Yandex", owner_error("yandex", "authentication", OWNER_ERRORS))
+        self.assertIn("OpenAI", owner_error("openai", "authentication", OWNER_ERRORS))
