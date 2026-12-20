@@ -23,6 +23,21 @@ async def forward_budgeted_audio(ready, send, payload, lock=None):
 # Production image uses Python 3.12. Convert streaming PCM16, not individual
 # independent fragments: ratecv state preserves the sample phase.
 YANDEX_PCM_RATE = 44100
+CLIENT_PCM_RATES = frozenset((16000, 24000, 44100, 48000))
+
+
+def client_pcm_rate(value):
+    """Legacy Mini Apps omit this field and always send 24 kHz PCM16."""
+    if value is None:
+        return 24000
+    if type(value) is not int or value not in CLIENT_PCM_RATES:
+        raise ValueError("Unsupported client capture rate")
+    return value
+
+
+def valid_pcm_chunk(size, total, elapsed, rate):
+    # 5% clock tolerance, plus three seconds of bounded startup/jitter allowance.
+    return 0 < size <= 16000 and size % 2 == 0 and total <= (elapsed + 3) * rate * 2.1
 
 
 def yandex_pcm_format(session, direction):
@@ -56,21 +71,22 @@ def yandex_pcm_format(session, direction):
 
 
 class PCMRateBridge:
-    def __init__(self, input_rate, output_rate):
+    def __init__(self, input_rate, output_rate, client_input_rate=24000):
+        self.client_input_rate = client_pcm_rate(client_input_rate)
         self.input_rate = input_rate
         self.output_rate = output_rate
         self.up_state = self.down_state = None
 
     @staticmethod
-    def from_yandex_session(session):
+    def from_yandex_session(session, client_input_rate=24000):
         return PCMRateBridge(*(yandex_pcm_format(session, direction)
-                               for direction in ("input", "output")))
+                               for direction in ("input", "output")), client_input_rate=client_input_rate)
 
     def upstream(self, pcm):
-        if self.input_rate == 24000:
+        if self.input_rate == self.client_input_rate:
             return pcm
         import audioop
-        data, self.up_state = audioop.ratecv(pcm, 2, 1, 24000, self.input_rate, self.up_state)
+        data, self.up_state = audioop.ratecv(pcm, 2, 1, self.client_input_rate, self.input_rate, self.up_state)
         return data
 
     def downstream(self, pcm):

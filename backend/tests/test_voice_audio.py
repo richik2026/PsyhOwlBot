@@ -73,3 +73,34 @@ class PCMBridgeTests(unittest.TestCase):
             "input": {"format": "pcm16"},
             "output": {"format": {"type": "audio/pcm", "sample_rate": 16000}}}})
         self.assertEqual((bridge.input_rate, bridge.output_rate), (44100, 16000))
+
+    def test_native_client_passthrough_and_legacy(self):
+        from app.miniapp.voice_audio import PCMRateBridge
+        pcm = b"\x01\x80\xff\x7f" * 441
+        bridge = PCMRateBridge.from_yandex_session({}, 44100)
+        self.assertIs(bridge.upstream(pcm), pcm)
+        self.assertEqual(bridge.client_input_rate, 44100)
+        self.assertEqual(PCMRateBridge.from_yandex_session({}).client_input_rate, 24000)
+        self.assertIs(PCMRateBridge(16000, 24000, 16000).upstream(pcm), pcm)
+
+    def test_streaming_resampling_matches_one_shot(self):
+        from app.miniapp.voice_audio import PCMRateBridge
+        import struct
+        pcm = struct.pack("<4800h", *(i % 8192 - 4096 for i in range(4800)))
+        whole = PCMRateBridge(44100, 44100, 48000).upstream(pcm)
+        bridge = PCMRateBridge(44100, 44100, 48000)
+        chunks = b"".join(bridge.upstream(pcm[i:i+1920]) for i in range(0, len(pcm), 1920))
+        self.assertEqual(chunks, whole)
+
+    def test_capture_rate_and_rate_scaled_limit(self):
+        from app.miniapp.voice_audio import client_pcm_rate, valid_pcm_chunk
+        self.assertEqual(client_pcm_rate(None), 24000)
+        for rate in (16000, 24000, 44100, 48000):
+            self.assertEqual(client_pcm_rate(rate), rate)
+            self.assertTrue(valid_pcm_chunk(rate//25, rate*2*60, 60, rate))
+            self.assertFalse(valid_pcm_chunk(rate//25, rate*2*100, 60, rate))
+            self.assertFalse(valid_pcm_chunk(3, 3, 1, rate))
+            self.assertFalse(valid_pcm_chunk(16002, 16002, 1, rate))
+        for value in (True, 44100.0, "44100", 0, 96000, {}):
+            with self.assertRaises(ValueError):
+                client_pcm_rate(value)

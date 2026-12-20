@@ -14,7 +14,7 @@ from app.api.miniapp_user import get_style, get_voice_provider
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import VoiceProviderError, provider_category, OWNER_ERRORS
 from app.miniapp.voice_provider import connection, voice_available, owner_error
-from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge
+from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge, client_pcm_rate, valid_pcm_chunk
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
@@ -70,6 +70,10 @@ async def voice(socket: WebSocket):
         if not isinstance(auth, dict) or not isinstance(auth.get("init_data"), str) or len(auth["init_data"]) > 16384:
             raise HTTPException(401, "Открой Mini App заново в Telegram")
         uid, info = authenticate(auth["init_data"])
+        try:
+            capture_rate = client_pcm_rate(auth.get("capture_rate"))
+        except ValueError:
+            raise HTTPException(400, "Неподдерживаемый формат микрофона. Обнови Mini App.") from None
         owner = uid == MAIN_ADMIN_TELEGRAM_ID
         if auth.get("consent") is not True:
             raise HTTPException(403, "Требуется согласие на обработку голоса")
@@ -117,11 +121,11 @@ async def voice(socket: WebSocket):
                         if evt.get("type") == "session.updated":
                             if provider == "yandex":
                                 try:
-                                    return PCMRateBridge.from_yandex_session(evt.get("session") or {})
+                                    return PCMRateBridge.from_yandex_session(evt.get("session") or {}, capture_rate)
                                 except ValueError as exc:
                                     log.warning("Yandex Realtime session returned unsupported audio format: %s", exc)
                                     raise VoiceProviderError("provider") from None
-                            return PCMRateBridge(16000 if provider == "qwen" else 24000, 24000)
+                            return PCMRateBridge(16000 if provider == "qwen" else 24000, 24000, capture_rate)
                         if evt.get("type") == "error":
                             error = evt.get("error")
                             if provider in ("yandex", "qwen"):
@@ -129,7 +133,7 @@ async def voice(socket: WebSocket):
                             raise VoiceProviderError(provider_category(error))
                 bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
                 stage = "audio"
-                log.info("Voice session initialized: %s input=%s output=%s", provider, bridge.input_rate, bridge.output_rate)
+                log.info("Voice session initialized: %s capture=%s input=%s output=%s", provider, capture_rate, bridge.input_rate, bridge.output_rate)
 
                 async def meter():
                     nonlocal free, paid, generation, block_start, reason, started
@@ -147,7 +151,7 @@ async def voice(socket: WebSocket):
                         block_start = time.monotonic()
                         await control({"type":"ready" if elapsed == 0 else "balance",
                                        "seconds":elapsed, "remaining_seconds":remaining+count,
-                                       "block_seconds":count})
+                                       "block_seconds":count, "capture_rate":capture_rate})
                         ready.set()
                         await asyncio.sleep(max(0, block_start+count-time.monotonic()))
                         elapsed += count
@@ -166,7 +170,7 @@ async def voice(socket: WebSocket):
                         audio = msg.get("bytes")
                         if not audio: continue
                         byte_count += len(audio)
-                        if len(audio) > 16000 or len(audio)%2 or byte_count > (time.monotonic()-started+3)*50000:
+                        if not valid_pcm_chunk(len(audio), byte_count, time.monotonic()-started, capture_rate):
                             reason = "error"
                             return
                         await forward_budgeted_audio(ready, upstream.send_json, {

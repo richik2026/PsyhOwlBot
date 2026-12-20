@@ -33,7 +33,10 @@ class VoiceProviderTests(unittest.TestCase):
             self.assertNotIn("instructions", c.session)
             self.assertEqual(c.session["type"], "realtime")
             for direction in ("input", "output"):
-                self.assertEqual(c.session["audio"][direction], {"format":{"type":"audio/pcm","rate":44100}})
+                self.assertEqual(c.session["audio"][direction]["format"], {"type":"audio/pcm","rate":44100})
+            self.assertEqual(c.session["audio"]["input"]["languages"], ["ru-RU"])
+            self.assertNotIn("turn_detection", c.session["audio"]["input"])
+            self.assertNotIn("voice", c.session["audio"]["output"])
 
     def test_missing_agent_fails_closed(self):
         with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex", "OPENAI_API_KEY":"test"}, clear=True):

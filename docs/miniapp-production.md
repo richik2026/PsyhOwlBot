@@ -161,3 +161,29 @@ Realtime API использует сохранённый prompt.id, а не пр
 
 ### Qwen voice provider
 Set DASHSCOPE_API_KEY and QWEN_REALTIME_URL in the Timeweb API environment, using the workspace-specific WSS address without query parameters. Optional QWEN_REALTIME_VOICE defaults to Tina. The model is qwen3.8-omni-flash-realtime. In the Mini App admin appearance settings, select Yandex or Qwen. The selection persists in the existing settings table and applies to newly initiated calls for all users; existing calls keep their provider. The API rejects unconfigured providers and mismatched consent. Keys stay server-side; the browser continues using 24 kHz PCM and the server converts Qwen input to 16 kHz. No new database migration.
+
+### Voice transport (PCM negotiation)
+
+The Mini App requests one microphone channel and device/browser echo cancellation,
+noise suppression and automatic gain control. Browser/WebView support varies;
+no extra software gain or local voice activity gate is applied. The worklet
+is enabled only after the backend acknowledges readiness. Its output is mono
+signed little-endian PCM16 in 20 ms frames, with continuous sample phase and an
+anti-alias filter when downsampling.
+
+New clients request 44100 Hz for Yandex, 16000 Hz for Qwen or 24000 Hz for OpenAI.
+The backend validates the requested rate and echoes it in the ready event;
+old clients and old servers use 24000 Hz. Provider PCM settings are negotiated
+separately, and playback remains 24000 Hz. The rate-scaled input limit preserves
+the admission checks. If the browser's WebSocket queue exceeds two seconds of
+PCM, the call fails visibly rather than silently dropping speech. While muted,
+only zero samples are sent, allowing server VAD to finish an existing turn.
+The voice agent's saved prompt, voice and VAD settings remain authoritative;
+Yandex requests Russian recognition explicitly. No call audio or transcripts
+are saved by this path; the Yandex request disables data logging.
+
+Deploy backend main and GitHub Pages together; compatibility permits either
+deployment order. To run focused checks: from backend,
+`python -m unittest discover -s tests -p 'test_voice*.py' -v`; in gh-pages,
+`node --test tests/capture-pcm.test.cjs`. These use synthetic data, not recorded
+speech. Verify actual iOS/Android Telegram microphone behavior separately.

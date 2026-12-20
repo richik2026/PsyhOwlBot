@@ -75,8 +75,10 @@ def connection(*, owner, uid, instructions, style, provider=None):
             {"Authorization": "Api-Key " + os.environ["YANDEX_CLOUD_API_KEY"].strip(),
              "x-data-logging-enabled": "false"},
             {"type": "realtime", "prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip(), "variables": {}},
-             "audio": {direction: {"format": {"type": "audio/pcm", "rate": YANDEX_PCM_RATE}}
-                       for direction in ("input", "output")}})
+             "audio": {
+                 "input": {"format": {"type": "audio/pcm", "rate": YANDEX_PCM_RATE},
+                           "languages": ["ru-RU"]},
+                 "output": {"format": {"type": "audio/pcm", "rate": YANDEX_PCM_RATE}}}})
     if provider == "qwen":
         # Reuse Krish's behavioral instructions, not OpenAI's wire schema.
         prompt = session_settings(instructions, style)["instructions"]
