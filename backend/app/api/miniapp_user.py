@@ -17,7 +17,7 @@ from app.miniapp.access import authenticate, registered_user, lock_user, subscri
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai
 from app.miniapp.voice_profile import DEFAULT_STYLE, VOICES, STYLE_PROMPTS
-from app.miniapp.voice_provider import voice_available
+from app.miniapp.voice_provider import voice_available, selected_provider
 from app.settings.models import Setting
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
@@ -102,6 +102,7 @@ async def profile(payload: CalendarRequest, response: Response):
             "history": [{"at": r.started_at.isoformat()+"Z", "seconds": r.seconds} for r in rows],
             "moods": await mood_entries(session, user.id, started, today),
             "preferences": prefs, "ai_available": voice_available(owner=uid==MAIN_ADMIN_TELEGRAM_ID),
+            "voice_provider": selected_provider(owner=uid==MAIN_ADMIN_TELEGRAM_ID),
             "chat_available": bool(os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_CHAT_ENABLED")=="true"),
             "checkout_url": TRIBUTE_URL if checkout_enabled() and os.getenv("TRIBUTE_SUBSCRIPTION_ID") and os.getenv("TRIBUTE_PERIOD_ID") else None,
             "checkout_urls": urls,

@@ -1,4 +1,4 @@
-"""Server-only Realtime provider selection for a staged owner test."""
+"""Server-only Realtime provider selection for all callers."""
 import hashlib
 import os
 from dataclasses import dataclass
@@ -16,8 +16,8 @@ class VoiceConnection:
     session: dict
 
 def selected_provider(*, owner):
-    # No public rollout until the owner has tested the agent and consent copy.
-    return "yandex" if owner and os.getenv("VOICE_OWNER_PROVIDER") == "yandex" else "openai"
+    # Preserve the already configured Timeweb variable; it now applies globally.
+    return "yandex" if os.getenv("VOICE_OWNER_PROVIDER") == "yandex" else "openai"
 
 def voice_available(*, owner):
     if selected_provider(owner=owner) == "yandex":

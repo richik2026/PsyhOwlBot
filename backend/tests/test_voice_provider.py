@@ -8,8 +8,8 @@ class VoiceProviderTests(unittest.TestCase):
     def config(self, owner):
         return connection(owner=owner, uid=123, instructions="base", style=DEFAULT_STYLE)
 
-    def test_default_and_non_owner_remain_openai(self):
-        for env in ({}, {"VOICE_OWNER_PROVIDER": "yandex"}):
+    def test_default_and_explicit_openai(self):
+        for env in ({}, {"VOICE_OWNER_PROVIDER": "openai"}):
             with patch.dict(os.environ, {"OPENAI_API_KEY":"test", **env}, clear=True):
                 c = self.config(False)
                 self.assertEqual(c.provider, "openai")
@@ -18,13 +18,14 @@ class VoiceProviderTests(unittest.TestCase):
                 if not env:
                     self.assertEqual(self.config(True).provider, "openai")
 
-    def test_saved_agent_only_for_owner(self):
+    def test_saved_agent_for_everyone(self):
         with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex",
                 "YANDEX_CLOUD_API_KEY":"test", "YANDEX_CLOUD_FOLDER_ID":"folder",
                 "YANDEX_VOICE_AGENT_ID":"agent"}, clear=True):
             self.assertTrue(voice_available(owner=True))
-            self.assertFalse(voice_available(owner=False))
-            c = self.config(True)
+            self.assertTrue(voice_available(owner=False))
+            c = self.config(False)
+            self.assertEqual(self.config(True), c)
             self.assertEqual(c.model, "gpt://folder/speech-realtime-deepseek-v4-flash")
             self.assertEqual(c.session["prompt"], {"id":"agent","variables":{}})
             self.assertEqual(c.headers["Authorization"], "Api-Key test")

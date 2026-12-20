@@ -53,6 +53,10 @@ async def voice(socket: WebSocket):
             raise HTTPException(503, "Голосовое общение пока недоступно")
         if auth.get("consent") is not True:
             raise HTTPException(403, "Требуется согласие на обработку голоса")
+        if provider == "yandex" and auth.get("consent_provider") != "yandex":
+            raise HTTPException(403, "Обнови Mini App и подтверди обработку голоса в Yandex AI Studio")
+        if provider == "openai" and auth.get("consent_provider") not in (None, "openai"):
+            raise HTTPException(403, "Обнови Mini App и подтверди обработку голоса в OpenAI")
         async with AsyncSessionLocal() as db:
             user = await registered_user(db, uid, info)
             user_id = user.id
