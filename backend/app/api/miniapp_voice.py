@@ -102,7 +102,7 @@ async def voice(socket: WebSocket):
         context = memory_context(memory["facts"]) if memory["enabled"] else None
         if context:
             session_config["tools"] = [memory_tool()]
-            if topic_context:
+            if memory.get("topics"):
                 context += topic_context
                 session_config["tools"].extend(topics.tools())
             if provider != "yandex":
