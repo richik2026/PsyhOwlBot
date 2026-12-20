@@ -16,8 +16,14 @@ class KrishVoice {
       this.mic=this.ctx.createMediaStreamSource(this.stream);
       this.capture=new AudioWorkletNode(this.ctx,'krish-pcm');
       this.silence=this.ctx.createGain();this.silence.gain.value=0;
-      this.mic.connect(this.capture);this.capture.connect(this.silence).connect(this.ctx.destination);
-      this.output=this.ctx.createGain();this.output.connect(this.ctx.destination);
+      this.micAnalyser=this.ctx.createAnalyser();
+      this.micAnalyser.fftSize=1024;this.micAnalyser.smoothingTimeConstant=.55;
+      this.mic.connect(this.micAnalyser).connect(this.capture);
+      this.capture.connect(this.silence).connect(this.ctx.destination);
+      this.output=this.ctx.createGain();
+      this.owlAnalyser=this.ctx.createAnalyser();this.owlAnalyser.fftSize=1024;
+      this.output.connect(this.owlAnalyser).connect(this.ctx.destination);
+      this.startMeters();
       this.nextAudio=this.ctx.currentTime;
       const url=new URL(base);url.protocol='wss:';url.pathname='/miniapp/user/voice';
       this.ws=new WebSocket(url);this.ws.binaryType='arraybuffer';
@@ -42,6 +48,46 @@ class KrishVoice {
       };
     }catch(e){if(!this.closed){this.cb.error(e.message||'Не удалось включить микрофон');this.finish('error')}}
   }
+  // Levels come from the actual microphone and rendered speaker signal,
+  // not from queued chunks or the provider's speaking status.
+  startMeters(){
+    const micSamples=new Float32Array(this.micAnalyser.fftSize);
+    const owlSamples=new Float32Array(this.owlAnalyser.fftSize);
+    const spectrum=new Uint8Array(this.micAnalyser.frequencyBinCount);
+    const bars=new Float32Array(39);
+    let micLevel=0,owlLevel=0,last=-Infinity;
+    const level=(node,samples,floor,gain)=>{
+      node.getFloatTimeDomainData(samples);
+      let energy=0;
+      for(let i=0;i<samples.length;i++)energy+=samples[i]*samples[i];
+      const rms=Math.sqrt(energy/samples.length);
+      return Math.min(1,Math.sqrt(Math.max(0,rms-floor)*gain));
+    };
+    const smooth=(previous,target)=>previous+(target-previous)*(target>previous?.68:.27);
+    const frame=now=>{
+      if(this.closed)return;
+      this.meterFrame=requestAnimationFrame(frame);
+      if(now-last<30)return;
+      last=now;
+      const active=this.ready&&this.ctx.state==='running';
+      const micOn=active&&!this.muted;
+      const owlOn=active&&this.output.gain.value>0;
+      micLevel=micOn?smooth(micLevel,level(this.micAnalyser,micSamples,.009,9)):0;
+      owlLevel=owlOn?smooth(owlLevel,level(this.owlAnalyser,owlSamples,.004,6)):0;
+      if(micOn)this.micAnalyser.getByteFrequencyData(spectrum);
+      for(let i=0;i<bars.length;i++){
+        const distance=Math.abs(i-(bars.length-1)/2)/((bars.length-1)/2);
+        // Spread the live voice spectrum symmetrically around the center.
+        const bin=Math.max(1,Math.round((120+distance*2350)*this.micAnalyser.fftSize/this.ctx.sampleRate));
+        const spectral=(spectrum[bin]+spectrum[bin+1]+spectrum[bin+2])/765;
+        const envelope=.22+.78*Math.pow(1-distance,.75);
+        const target=micOn?micLevel*envelope*(.23+.77*spectral):0;
+        bars[i]=micOn?smooth(bars[i],target):0;
+      }
+      this.cb.levels?.(bars,owlLevel);
+    };
+    this.meterFrame=requestAnimationFrame(frame);
+  }
   play(data){
     if(!this.ctx||this.closed||!data.byteLength||data.byteLength%2)return;
     const pcm=new Int16Array(data),audio=this.ctx.createBuffer(1,pcm.length,24000),out=audio.getChannelData(0);
@@ -64,10 +110,11 @@ class KrishVoice {
   finish(reason='ended'){
     if(this.closed)return;
     this.closed=true;this.ready=false;clearTimeout(this.timeout);
+    cancelAnimationFrame(this.meterFrame);
     if(this.ws?.readyState===WebSocket.OPEN)try{this.ws.send('end')}catch{}
     try{this.ws?.close()}catch{}
     this.stopAudio();this.stream?.getTracks().forEach(t=>t.stop());
-    try{this.capture?.disconnect();this.mic?.disconnect();this.ctx?.close().catch(()=>{})}catch{}
+    try{this.capture?.disconnect();this.mic?.disconnect();this.micAnalyser?.disconnect();this.owlAnalyser?.disconnect();this.output?.disconnect();this.ctx?.close().catch(()=>{})}catch{}
     this.cb.ended(reason);
   }
 }
