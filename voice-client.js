@@ -6,15 +6,20 @@ class KrishVoice {
     try{
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!AC||!navigator.mediaDevices?.getUserMedia)throw Error('На этом устройстве микрофон недоступен. Открой Mini App в Telegram.');
-      this.ctx=new AC();
+      this.ctx=new AC({latencyHint:'interactive'});
       await this.ctx.resume();
       this.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
       if(this.closed){this.stream.getTracks().forEach(t=>t.stop());return}
+      // Some mobile WebViews suspend the context during the permission dialog.
+      if(this.ctx.state!=='running')await this.ctx.resume();
+      const track=this.stream.getAudioTracks()[0];
+      if(!track||track.readyState!=='live')throw Error('Микрофон недоступен.');
+      track.addEventListener('ended',()=>{if(!this.closed){this.cb.error('Микрофон отключён. Начни разговор заново.');this.finish('error')}});
       if(!this.ctx.audioWorklet)throw Error('Этот браузер не поддерживает голосовой разговор');
-      await this.ctx.audioWorklet.addModule('./capture-pcm.js?v=8');
+      await this.ctx.audioWorklet.addModule('./capture-pcm.js?v=9');
       if(this.closed)return;
       this.mic=this.ctx.createMediaStreamSource(this.stream);
-      this.capture=new AudioWorkletNode(this.ctx,'krish-pcm');
+      this.capture=new AudioWorkletNode(this.ctx,'krish-pcm',{channelCount:1,channelCountMode:'explicit',channelInterpretation:'speakers'});
       this.silence=this.ctx.createGain();this.silence.gain.value=0;
       this.micAnalyser=this.ctx.createAnalyser();
       this.micAnalyser.fftSize=1024;this.micAnalyser.smoothingTimeConstant=.55;
@@ -27,12 +32,22 @@ class KrishVoice {
       this.nextAudio=this.ctx.currentTime;
       const url=new URL(base);url.protocol='wss:';url.pathname='/miniapp/user/voice';
       this.ws=new WebSocket(url);this.ws.binaryType='arraybuffer';
-      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider,consent_version:consentVersion}));
+      // Match provider PCM directly; older servers still accept 24 kHz.
+      const requestedRate=provider==='yandex'?44100:provider==='qwen'?16000:24000;
+      let captureRate=24000;
+      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider,consent_version:consentVersion,capture_rate:requestedRate}));
       this.ws.onmessage=e=>{
         if(this.closed)return;
         if(typeof e.data==='string'){
           let data;try{data=JSON.parse(e.data)}catch{return}
           if(data.type==='ready'||data.type==='balance'){
+            if(!this.ready){
+              if(data.capture_rate!==undefined&&data.capture_rate!==requestedRate){
+                this.cb.error('Не удалось согласовать формат микрофона. Обнови приложение.');this.finish('error');return;
+              }
+              captureRate=data.capture_rate??24000;
+              this.capture.port.postMessage({rate:captureRate});
+            }
             this.ready=true;clearTimeout(this.timeout);this.cb.balance(data);
           }else if(data.type==='interrupt')this.stopAudio();
           else if(data.type==='error'){this.cb.error(data.message);this.finish(data.reason||'error')}
@@ -43,8 +58,17 @@ class KrishVoice {
       this.ws.onerror=()=>{if(!this.closed){this.cb.error('Соединение с Совёнком недоступно');this.finish('error')}};
       this.ws.onclose=()=>{if(!this.closed)this.finish('disconnected')};
       this.capture.port.onmessage=e=>{
-        if(!this.closed&&this.ready&&!this.muted&&this.ws?.readyState===WebSocket.OPEN&&this.ws.bufferedAmount<100000)
-          this.ws.send(e.data);
+        if(this.closed||!this.ready||this.ws?.readyState!==WebSocket.OPEN)return;
+        // Never silently cut pieces of a sentence on a congested connection.
+        if(this.ws.bufferedAmount+e.data.byteLength>captureRate*2*2){
+          this.cb.error('Связь нестабильна, звук задерживается. Начни разговор заново.');this.finish('error');return;
+        }
+        try{
+          // Keep the provider's VAD clock running on mute, without transmitting speech.
+          this.ws.send(this.muted?new ArrayBuffer(e.data.byteLength):e.data);
+        }catch{
+          this.cb.error('Не удалось передать звук. Начни разговор заново.');this.finish('error');
+        }
       };
     }catch(e){if(!this.closed){this.cb.error(e.message||'Не удалось включить микрофон');this.finish('error')}}
   }
