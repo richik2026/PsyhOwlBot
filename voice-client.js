@@ -1,7 +1,7 @@
 /* A single real audio connection. The server owns authorization and duration. */
 class KrishVoice {
   constructor(callbacks){this.cb=callbacks;this.audioSources=new Set();this.closed=false;this.muted=false;this.ready=false;}
-  async connect(base,auth){
+  async connect(base,auth,provider){
     try{
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!AC||!navigator.mediaDevices?.getUserMedia)throw Error('На этом устройстве микрофон недоступен. Открой Mini App в Telegram.');
@@ -20,7 +20,7 @@ class KrishVoice {
       this.nextAudio=this.ctx.currentTime;
       const url=new URL(base);url.protocol='wss:';url.pathname='/miniapp/user/voice';
       this.ws=new WebSocket(url);this.ws.binaryType='arraybuffer';
-      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true}));
+      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider}));
       this.ws.onmessage=e=>{
         if(this.closed)return;
         if(typeof e.data==='string'){
