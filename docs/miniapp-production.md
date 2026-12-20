@@ -158,3 +158,6 @@ Realtime API использует сохранённый prompt.id, а не пр
 Платежи, авторизация, учёт минут и текстовые функции не меняются.
 Перед передачей голоса Mini App запрашивает согласие на обработку у текущего провайдера; старый клиент без согласия на Яндекс должен обновиться. Реальная сессия и затраты не проверены.
 Существующие финансовые оценки админ-панели остаются оценками OpenAI.
+
+### Qwen voice provider
+Set DASHSCOPE_API_KEY and QWEN_REALTIME_URL in the Timeweb API environment, using the workspace-specific WSS address without query parameters. Optional QWEN_REALTIME_VOICE defaults to Tina. The model is qwen3.8-omni-flash-realtime. In the Mini App admin appearance settings, select Yandex or Qwen. The selection persists in the existing settings table and applies to newly initiated calls for all users; existing calls keep their provider. The API rejects unconfigured providers and mismatched consent. Keys stay server-side; the browser continues using 24 kHz PCM and the server converts Qwen input to 16 kHz. No new database migration.

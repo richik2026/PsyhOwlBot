@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, date, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
@@ -17,7 +18,7 @@ from app.miniapp.access import authenticate, registered_user, lock_user, subscri
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai
 from app.miniapp.voice_profile import DEFAULT_STYLE, VOICES, STYLE_PROMPTS
-from app.miniapp.voice_provider import voice_available, selected_provider
+from app.miniapp.voice_provider import voice_available, selected_provider, provider_options, PROVIDER_SETTING
 from app.settings.models import Setting
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
@@ -46,6 +47,9 @@ class StyleRequest(AuthRequest):
     voice: str
     style: str
 
+class ProviderRequest(AuthRequest):
+    provider: Literal["yandex", "qwen"]
+
 def local_dates(user, tz):
     try:
         zone = ZoneInfo(tz)
@@ -69,6 +73,10 @@ async def get_style(session):
 
 def pref_data(row):
     return {**DEFAULT_PREFS, **json.loads(row.data)} if row else DEFAULT_PREFS.copy()
+
+async def get_voice_provider(session):
+    obj = await session.scalar(select(Setting).where(Setting.key == PROVIDER_SETTING))
+    return selected_provider(configured=obj.value if obj else None)
 
 async def mood_entries(session, user_id, start=None, end=None):
     stmt = select(MoodEntry).where(MoodEntry.user_id == user_id)
@@ -96,13 +104,15 @@ async def profile(payload: CalendarRequest, response: Response):
         day = await day_for(session,user.id,now)
         quota = balances(user,sub,now,packages,day.seconds if day else 0)
         urls = await checkout_urls(owner=uid==MAIN_ADMIN_TELEGRAM_ID)
+        provider = await get_voice_provider(session)
         return {**quota, "is_admin": bool(admin), "first_name": user.first_name,
             "since": started.isoformat(), "today": today.isoformat(),
             "call_count": count, "spoken_seconds": seconds,
             "history": [{"at": r.started_at.isoformat()+"Z", "seconds": r.seconds} for r in rows],
             "moods": await mood_entries(session, user.id, started, today),
-            "preferences": prefs, "ai_available": voice_available(owner=uid==MAIN_ADMIN_TELEGRAM_ID),
-            "voice_provider": selected_provider(owner=uid==MAIN_ADMIN_TELEGRAM_ID),
+            "preferences": prefs, "ai_available": voice_available(provider=provider),
+            "voice_provider": provider,
+            "voice_providers": provider_options() if admin else [],
             "chat_available": bool(os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_CHAT_ENABLED")=="true"),
             "checkout_url": TRIBUTE_URL if checkout_enabled() and os.getenv("TRIBUTE_SUBSCRIPTION_ID") and os.getenv("TRIBUTE_PERIOD_ID") else None,
             "checkout_urls": urls,
@@ -229,3 +239,19 @@ async def save_style(payload: StyleRequest, response: Response):
             set_={"value":value,"updated_at":datetime.utcnow()}))
         await session.commit()
         return {"voice":payload.voice,"style":payload.style}
+
+
+@router.post("/voice-provider/save")
+async def save_voice_provider(payload: ProviderRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        uid, _ = await register(session, payload, response)
+        if not await find_admin(session, uid):
+            raise HTTPException(403, "Недостаточно прав")
+        if not voice_available(provider=payload.provider):
+            raise HTTPException(422, "Провайдер ещё не настроен в Timeweb")
+        now = datetime.utcnow()
+        stmt = insert(Setting).values(key=PROVIDER_SETTING, value=payload.provider, updated_at=now)
+        await session.execute(stmt.on_conflict_do_update(index_elements=[Setting.key],
+            set_={"value": payload.provider, "updated_at": now}))
+        await session.commit()
+        return {"voice_provider": payload.provider, "ai_available": True, "voice_providers": provider_options()}

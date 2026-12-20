@@ -10,10 +10,10 @@ import time
 import aiohttp
 from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
 
-from app.api.miniapp_user import get_style
+from app.api.miniapp_user import get_style, get_voice_provider
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import VoiceProviderError, provider_category, OWNER_ERRORS
-from app.miniapp.voice_provider import connection, selected_provider, voice_available, owner_error
+from app.miniapp.voice_provider import connection, voice_available, owner_error
 from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
@@ -35,7 +35,7 @@ def startup_error_summary(error):
         if not isinstance(value, (str, int)):
             continue
         value = str(value)
-        for name in ("YANDEX_CLOUD_API_KEY", "OPENAI_API_KEY", "BOT_TOKEN", "DATABASE_URL", "YANDEX_CLOUD_FOLDER_ID", "YANDEX_VOICE_AGENT_ID"):
+        for name in ("YANDEX_CLOUD_API_KEY", "DASHSCOPE_API_KEY", "QWEN_REALTIME_URL", "OPENAI_API_KEY", "BOT_TOKEN", "DATABASE_URL", "YANDEX_CLOUD_FOLDER_ID", "YANDEX_VOICE_AGENT_ID"):
             secret = os.getenv(name, "").strip()
             if secret:
                 value = value.replace(secret, "[redacted]")
@@ -71,29 +71,40 @@ async def voice(socket: WebSocket):
             raise HTTPException(401, "Открой Mini App заново в Telegram")
         uid, info = authenticate(auth["init_data"])
         owner = uid == MAIN_ADMIN_TELEGRAM_ID
-        provider = selected_provider(owner=owner)
-        if not voice_available(owner=owner):
-            raise HTTPException(503, "Голосовое общение пока недоступно")
         if auth.get("consent") is not True:
             raise HTTPException(403, "Требуется согласие на обработку голоса")
-        if provider == "yandex" and auth.get("consent_provider") != "yandex":
-            raise HTTPException(403, "Обнови Mini App и подтверди обработку голоса в Yandex AI Studio")
-        if provider == "openai" and auth.get("consent_provider") not in (None, "openai"):
-            raise HTTPException(403, "Обнови Mini App и подтверди обработку голоса в OpenAI")
         async with AsyncSessionLocal() as db:
+            provider = await get_voice_provider(db)
+            if not voice_available(provider=provider):
+                raise HTTPException(503, "Голосовое общение пока недоступно")
+            consent = auth.get("consent_provider")
+            if consent != provider and not (provider == "openai" and consent is None):
+                raise HTTPException(403, "Модель общения изменилась. Начни разговор заново и подтверди обработку голоса.")
             user = await registered_user(db, uid, info)
             user_id = user.id
             style = await get_style(db)
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
-        config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style)
+        config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
         stage = "provider_connect"
         log.info("Voice connecting: %s", provider)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
             async with client.ws_connect(config.url,
                 params={"model":config.model}, headers=config.headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
                 stage = "session_update"
+                async def wait_created():
+                    while True:
+                        msg = await upstream.receive()
+                        if msg.type != aiohttp.WSMsgType.TEXT:
+                            raise RuntimeError("Voice provider disconnected")
+                        evt = json.loads(msg.data)
+                        if evt.get("type") == "session.created":
+                            return
+                        if evt.get("type") == "error":
+                            raise VoiceProviderError(provider_category(evt.get("error")))
+                if provider == "qwen":
+                    await asyncio.wait_for(wait_created(), timeout=10)
                 await upstream.send_json({"type":"session.update","session":config.session})
                 async def wait_initialized():
                     while True:
@@ -108,11 +119,11 @@ async def voice(socket: WebSocket):
                                 except ValueError as exc:
                                     log.warning("Yandex Realtime session returned unsupported audio format: %s", exc)
                                     raise VoiceProviderError("provider") from None
-                            return PCMRateBridge(24000, 24000)
+                            return PCMRateBridge(16000 if provider == "qwen" else 24000, 24000)
                         if evt.get("type") == "error":
                             error = evt.get("error")
-                            if provider == "yandex":
-                                log.warning("YANDEX SESSION UPDATE ERROR: %s", startup_error_summary(error))
+                            if provider in ("yandex", "qwen"):
+                                log.warning("%s SESSION UPDATE ERROR: %s", provider.upper(), startup_error_summary(error))
                             raise VoiceProviderError(provider_category(error))
                 bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
                 stage = "audio"
@@ -163,28 +174,54 @@ async def voice(socket: WebSocket):
                 async def receive():
                     nonlocal reason
                     playing = False
+                    response_id = None
+                    qwen_responding = False
+                    qwen_cancel_pending = False
                     async for msg in upstream:
                         if msg.type != aiohttp.WSMsgType.TEXT: break
                         evt = json.loads(msg.data)
                         kind = evt.get("type")
                         if kind == "error":
-                            raise VoiceProviderError(provider_category(evt.get("error")))
+                            error = evt.get("error") or {}
+                            # Cancel can race the provider finishing a turn.
+                            if provider == "qwen" and qwen_cancel_pending and isinstance(error, dict):
+                                message = str(error.get("message", "")).lower()
+                                if error.get("code") in ("response_cancel_not_active", "no_active_response") or ("no active response" in message and "cancel" in message):
+                                    qwen_cancel_pending = False
+                                    continue
+                            raise VoiceProviderError(provider_category(error))
                         if kind == "response.done":
+                            qwen_responding = False
+                            qwen_cancel_pending = False
                             response = evt.get("response") or {}
                             if response.get("status") == "failed":
                                 details = response.get("status_details") or {}
                                 raise VoiceProviderError(provider_category(details.get("error")))
                         if kind == "response.created":
                             playing = True
-                        if kind == "response.output_audio.delta" and (provider != "yandex" or playing):
+                            response_id = (evt.get("response") or {}).get("id")
+                            qwen_responding = provider == "qwen"
+                        if provider == "qwen":
+                            # DashScope sends the original Realtime event names.
+                            if kind == "response.audio.delta":
+                                kind = "response.output_audio.delta"
+                            elif kind == "response.audio.done":
+                                kind = "response.output_audio.done"
+                        current_audio = (provider == "openai" or playing) and (
+                            provider != "qwen" or not response_id or evt.get("response_id") == response_id)
+                        if kind == "response.output_audio.delta" and current_audio:
                             await forward_budgeted_audio(ready, socket.send_bytes,
                                 bridge.downstream(base64.b64decode(evt["delta"], validate=True)), send_lock)
                         elif kind == "input_audio_buffer.speech_started":
                             playing = False
+                            if provider == "qwen" and qwen_responding:
+                                qwen_responding = False
+                                qwen_cancel_pending = True
+                                await upstream.send_json({"type": "response.cancel"})
                             bridge.down_state = None
                             await forward_budgeted_audio(ready, socket.send_json,
                                 {"type":"interrupt"}, send_lock)
-                        elif kind == "response.output_audio.done" and (provider != "yandex" or playing):
+                        elif kind == "response.output_audio.done" and current_audio:
                             await forward_budgeted_audio(ready, socket.send_json,
                                 {"type":"listening"}, send_lock)
                     reason = "error"

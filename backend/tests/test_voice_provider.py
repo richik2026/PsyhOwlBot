@@ -45,3 +45,29 @@ class VoiceProviderTests(unittest.TestCase):
     def test_owner_errors_identify_provider(self):
         self.assertIn("Yandex", owner_error("yandex", "authentication", OWNER_ERRORS))
         self.assertIn("OpenAI", owner_error("openai", "authentication", OWNER_ERRORS))
+
+    def test_qwen_explicit_selection_leaves_yandex_default(self):
+        env = {"VOICE_OWNER_PROVIDER":"yandex", "DASHSCOPE_API_KEY":"synthetic-key",
+               "QWEN_REALTIME_URL":"wss://ws-example.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime",
+               "QWEN_REALTIME_VOICE":"Tina"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(selected_provider(owner=False), "yandex")
+            self.assertEqual(selected_provider(configured="qwen"), "qwen")
+            self.assertTrue(voice_available(provider="qwen"))
+            c = connection(owner=False, uid=123, instructions="base", style=DEFAULT_STYLE, provider="qwen")
+            self.assertEqual(c.model, "qwen3.8-omni-flash-realtime")
+            self.assertEqual(c.headers["Authorization"], "Bearer synthetic-key")
+            self.assertEqual(c.session["audio"]["input"]["format"]["sample_rate"], 16000)
+            self.assertEqual(c.session["audio"]["output"]["format"]["sample_rate"], 24000)
+            self.assertEqual(c.session["audio"]["output"]["voice"], "Tina")
+            self.assertIn("base", c.session["instructions"])
+            self.assertNotIn("prompt", c.session)
+            self.assertFalse(c.session["enable_search"])
+
+    def test_qwen_missing_or_unsafe_endpoint_fails_closed(self):
+        for url in ("", "wss://example.test/api-ws/v1/realtime",
+                    "wss://ws-example.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime?model=x"):
+            with patch.dict(os.environ, {"DASHSCOPE_API_KEY":"test","QWEN_REALTIME_URL":url}, clear=True):
+                self.assertFalse(voice_available(provider="qwen"))
+                with self.assertRaises(ValueError):
+                    connection(owner=False, uid=123, instructions="base", style=DEFAULT_STYLE, provider="qwen")
