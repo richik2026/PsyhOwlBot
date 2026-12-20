@@ -93,7 +93,7 @@ async def voice(socket: WebSocket):
             user_id = user.id
             style = await get_style(db)
             memory = await snapshot(db, user_id)
-            topic_context = topics.recent_context(await summaries(db, user_id, 3)) if memory.get("topics") else ""
+            topic_context = topics.recent_context(await summaries(db, user_id, 15)) if memory.get("topics") else ""
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
@@ -252,6 +252,13 @@ async def voice(socket: WebSocket):
                             if response.get("status") == "failed":
                                 details = response.get("status_details") or {}
                                 raise VoiceProviderError(provider_category(details.get("error")))
+                            if context and playing and response.get("status", "completed") == "completed":
+                                for item in response.get("output") or []:
+                                    if not isinstance(item, dict) or item.get("type") != "function_call":
+                                        continue
+                                    call = parse_tool_call(item)
+                                    if call and call[0] not in seen_calls and len(pending_tools) < 8:
+                                        pending_tools[call[0]] = topics.parse(item) if memory.get("topics") and item.get("name") in (topics.SAVE, topics.FIND) else call[1]
                             if context and pending_tools:
                                 calls, pending_tools = pending_tools, {}
                                 if playing and response.get("status", "completed") == "completed":
