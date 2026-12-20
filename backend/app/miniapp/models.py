@@ -39,6 +39,7 @@ class MiniappPreferences(Base):
 
 
 class MemoryConsent(Base):
+    topics: Mapped[bool] = mapped_column(nullable=False, default=False)
     __tablename__ = "miniapp_memory_consent"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
@@ -51,4 +52,14 @@ class MemoryFact(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     category: Mapped[str] = mapped_column(String(20), nullable=False)
     fact: Mapped[str] = mapped_column(String(200), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class VoiceTopic(Base):
+    __tablename__ = "miniapp_voice_topics"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    call_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(80), primary_key=True)
+    summary: Mapped[str] = mapped_column(String(400), nullable=False)
+    next_step: Mapped[str] = mapped_column(String(160), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

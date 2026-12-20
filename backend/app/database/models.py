@@ -21,6 +21,6 @@ __all__ = [
 ]
 
 
-from app.miniapp.models import MoodEntry, VoiceCall, MoodNote, MiniappPreferences, MemoryConsent, MemoryFact
+from app.miniapp.models import MoodEntry, VoiceCall, MoodNote, MiniappPreferences, MemoryConsent, MemoryFact, VoiceTopic
 
 from app.payments.tribute.models import TributePurchase, PaidPackage, VoiceDay

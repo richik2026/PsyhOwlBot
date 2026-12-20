@@ -193,7 +193,7 @@ speech. Verify actual iOS/Android Telegram microphone behavior separately.
 Migration 0010 adds per-account opt-in and up to 30 short structured facts
 (200 characters each) to the existing PostgreSQL/Neon database. No new service
 or API key is required. Memory is off by default. In Profile → Privacy →
-Krish Memory users can enable it, add/edit/delete facts, and disable it (which
+Krish Memory users can enable it, request a copy, and disable it (which
 deletes all stored facts). Clearing the diary and personal data deletes memory
 as well. The voice agent uses a bounded function to save useful neutral facts
 only, and includes saved facts in subsequent sessions. Yandex uses a system
@@ -208,3 +208,14 @@ earlier context until the call ends. No automatic recovery of prior calls.
 Memory functionality uses the existing database and provider credentials.
 Run migrations before deployment, and verify voice function calling with
 an opted-in account on each configured provider.
+
+Migration 0011 adds a separate opt-in for conversation summaries. Existing
+fact-only accounts remain fact-only until they opt in. With consent, a voice
+agent can call save_topic during a call. The same topic in the same call is
+updated in place. The newest 60 topic summaries per account are retained,
+including an optional open question. The three newest are loaded at voice
+startup. find_topic searches by keyword prefixes, with recent matches first
+on ties. Chat can read matches but does not write summaries. If the model
+does not call the tool or the call stops before a checkpoint, that portion
+cannot be recovered. The settings screen only retrieves status by default.
+Disabling memory or clearing personal data removes facts and summaries.

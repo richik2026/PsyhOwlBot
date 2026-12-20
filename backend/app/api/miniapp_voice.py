@@ -18,7 +18,8 @@ from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge, clien
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
-from app.miniapp.memory import snapshot, remember_from_voice
+from app.miniapp.memory import snapshot, remember_from_voice, summaries, topic_action
+from app.miniapp import topics
 from app.miniapp.memory_rules import memory_context, memory_tool, parse_tool_call, tool_output
 from app.miniapp.voice_ledger import claim, reserve, finish
 
@@ -92,6 +93,7 @@ async def voice(socket: WebSocket):
             user_id = user.id
             style = await get_style(db)
             memory = await snapshot(db, user_id)
+            topic_context = topics.recent_context(await summaries(db, user_id, 3)) if memory.get("topics") else ""
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
@@ -100,6 +102,9 @@ async def voice(socket: WebSocket):
         context = memory_context(memory["facts"]) if memory["enabled"] else None
         if context:
             session_config["tools"] = [memory_tool()]
+            if topic_context:
+                context += topic_context
+                session_config["tools"].extend(topics.tools())
             if provider != "yandex":
                 session_config["instructions"] = session_config["instructions"] + "\n" + context
         stage = "provider_connect"
@@ -205,6 +210,8 @@ async def voice(socket: WebSocket):
                             "type":"input_audio_buffer.append","audio":base64.b64encode(bridge.upstream(audio)).decode()
                         })
 
+                voice_call_id = call_id
+
                 async def receive():
                     nonlocal reason
                     playing = False
@@ -232,8 +239,13 @@ async def voice(socket: WebSocket):
                             if isinstance(item, dict) and (kind != "response.output_item.done" or item.get("type") == "function_call"):
                                 call = parse_tool_call(item)
                                 if call and call[0] not in seen_calls and len(pending_tools) < 8:
-                                    pending_tools[call[0]] = call[1]
+                                    if topic_context and item.get("name") in (topics.SAVE, topics.FIND):
+                                        pending_tools[call[0]] = topics.parse(item)
+                                    else:
+                                        pending_tools[call[0]] = call[1]
                         if kind == "response.done":
+                            if response_id and (evt.get("response") or {}).get("id") not in (None, response_id):
+                                continue
                             qwen_responding = False
                             qwen_cancel_pending = False
                             response = evt.get("response") or {}
@@ -244,18 +256,23 @@ async def voice(socket: WebSocket):
                                 calls, pending_tools = pending_tools, {}
                                 if playing and response.get("status", "completed") == "completed":
                                     if followups >= 3:
-                                        raise VoiceProviderError("provider")
+                                        continue
                                     followups += 1
                                     for call_id, fact in calls.items():
                                         seen_calls.add(call_id)
-                                        ok = False
+                                        result = {"saved": False}
                                         if fact:
                                             try:
-                                                ok = await asyncio.wait_for(remember_from_voice(user_id, memory["revision"], *fact), timeout=4)
+                                                if fact[0] in (topics.SAVE, topics.FIND):
+                                                    result = await asyncio.wait_for(topic_action(
+                                                        user_id, memory["revision"], voice_call_id, *fact), timeout=4)
+                                                else:
+                                                    result["saved"] = await asyncio.wait_for(remember_from_voice(
+                                                        user_id, memory["revision"], *fact), timeout=4)
                                             except Exception:
                                                 # No argument values or raw database errors in logs.
                                                 log.warning("Voice memory write failed")
-                                        await forward_budgeted_audio(ready, upstream.send_json, tool_output(call_id, ok))
+                                        await forward_budgeted_audio(ready, upstream.send_json, tool_output(call_id, result))
                                     await forward_budgeted_audio(ready, upstream.send_json, {"type": "response.create"})
                         if kind == "response.created":
                             playing = True

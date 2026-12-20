@@ -166,3 +166,33 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(a["paid_seconds"],216000)
             self.assertEqual(a["welcome_seconds"],1500)
             self.assertTrue(a["checkout_url"].endswith("s12Ac"))
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1", "Requires isolated migrated PostgreSQL")
+class TopicDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_topics_are_scoped_and_revocable(self):
+        from app.database.engine import engine
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        from app.miniapp.memory import topic_action
+        from app.miniapp import topics
+        self.addAsyncCleanup(engine.dispose)
+        uid = 30000000000 + time.time_ns() % 1000000000
+        data = {"topic": "экзамен", "summary": "Выбрал предмет", "next_step": ""}
+        with patch.dict(os.environ, {"BOT_TOKEN": TOKEN}):
+            async def enable(account, allow):
+                state = await api.memory_consent(api.MemoryConsentRequest(
+                    init_data=signed(account), enabled=True, include_topics=allow), Response())
+                async with AsyncSessionLocal() as db:
+                    return (await get_user_by_telegram_id(db, account)).id, state["revision"]
+            a = await enable(uid, False)
+            self.assertFalse((await topic_action(*a, "call", topics.SAVE, data))["saved"])
+            a, b = await enable(uid, True), await enable(uid+1, True)
+            for summary in ["Выбрал предмет", "Сдал экзамен"]:
+                self.assertTrue((await topic_action(*a, "call", topics.SAVE, dict(data, summary=summary)))["saved"])
+            matches = await topic_action(*a, "next", topics.FIND, {"query":"экзамен"})
+            self.assertEqual([x["summary"] for x in matches["matches"]], ["Сдал экзамен"])
+            self.assertEqual((await topic_action(*b, "next", topics.FIND, {"query":"экзамен"}))["matches"], [])
+            await api.clear(api.AuthRequest(init_data=signed(uid)), Response())
+            await enable(uid, True)
+            self.assertFalse((await topic_action(*a, "call", topics.SAVE, data))["saved"])
+            self.assertEqual((await api.memory_list(api.AuthRequest(init_data=signed(uid)), Response()))["summaries"], [])
