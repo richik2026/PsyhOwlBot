@@ -2,6 +2,7 @@
 class KrishVoice {
   constructor(callbacks){this.cb=callbacks;this.audioSources=new Set();this.closed=false;this.muted=false;this.ready=false;}
   async connect(base,auth,provider){
+    this.timeout=setTimeout(()=>{if(!this.ready&&!this.closed){this.cb.error('Не удалось подключиться к Совёнку за 45 секунд. Проверь микрофон и соединение.');this.finish('error')}},45000);
     try{
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!AC||!navigator.mediaDevices?.getUserMedia)throw Error('На этом устройстве микрофон недоступен. Открой Mini App в Telegram.');
@@ -26,9 +27,9 @@ class KrishVoice {
         if(typeof e.data==='string'){
           let data;try{data=JSON.parse(e.data)}catch{return}
           if(data.type==='ready'||data.type==='balance'){
-            this.ready=true;this.cb.balance(data);
+            this.ready=true;clearTimeout(this.timeout);this.cb.balance(data);
           }else if(data.type==='interrupt')this.stopAudio();
-          else if(data.type==='error'){this.cb.error(data.message);if(['exhausted','daily_limit','period_limit'].includes(data.reason))this.finish(data.reason)}
+          else if(data.type==='error'){this.cb.error(data.message);this.finish(data.reason||'error')}
           else if(data.type==='ended')this.finish(data.reason);
           else if(data.type==='listening'&&!this.audioSources.size)this.cb.listening();
         }else if(this.ready&&e.data instanceof ArrayBuffer)this.play(e.data);
@@ -39,7 +40,6 @@ class KrishVoice {
         if(!this.closed&&this.ready&&!this.muted&&this.ws?.readyState===WebSocket.OPEN&&this.ws.bufferedAmount<100000)
           this.ws.send(e.data);
       };
-      this.timeout=setTimeout(()=>{if(!this.ready&&!this.closed){this.cb.error('Не удалось подключиться к Совёнку');this.finish('error')}},45000);
     }catch(e){if(!this.closed){this.cb.error(e.message||'Не удалось включить микрофон');this.finish('error')}}
   }
   play(data){
