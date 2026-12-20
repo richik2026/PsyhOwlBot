@@ -335,7 +335,7 @@ async function krishBoot(configPromise){
 try{const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();tg?.setHeaderColor('#172b1d');tg?.setBackgroundColor?.('#13261b')}catch{}
 let krishInitialBoot=krishBoot(krishConfigInitial);
 </script>
-<script src="./voice-client.js?v=14"></script><script>/*
+<script src="./voice-client.js?v=15"></script><script>/*
  React v16.0.0
  react.production.min.js
 
@@ -427,7 +427,7 @@ return class App extends React.Component{
      listening:()=>this.setState({callState:'listening'}),
      ended:reason=>{if(this.voice!==voice)return;this.setState({active:false});this.root('home');this.refreshProfile();if(['exhausted','daily_limit','period_limit'].includes(reason))this.setState({modal:{type:reason==='daily_limit'?'dailyLimit':reason==='period_limit'?'periodLimit':'exhausted'}});else this.toast(voice.lastError||this.state.voiceError||(reason==='ended'?'Разговор завершён':reason==='session_limit'?'Разговор завершён. Можно начать новый.':'Соединение с Совёнком завершилось'))}
    });
-   this.voice=voice;voice.connect(this.adminBase,window.Telegram.WebApp.initData,provider);
+   this.voice=voice;voice.connect(this.adminBase,window.Telegram.WebApp.initData,provider,2);
  };
  updateVoiceMeters=(bars,owl)=>{
    const body=document.querySelector('.screen-call .call-v3-body');

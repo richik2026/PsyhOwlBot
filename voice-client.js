@@ -1,7 +1,7 @@
 /* A single real audio connection. The server owns authorization and duration. */
 class KrishVoice {
   constructor(callbacks){this.cb=callbacks;this.audioSources=new Set();this.closed=false;this.muted=false;this.ready=false;}
-  async connect(base,auth,provider){
+  async connect(base,auth,provider,consentVersion=1){
     this.timeout=setTimeout(()=>{if(!this.ready&&!this.closed){this.cb.error('Не удалось подключиться к Совёнку за 45 секунд. Проверь микрофон и соединение.');this.finish('error')}},45000);
     try{
       const AC=window.AudioContext||window.webkitAudioContext;
@@ -27,7 +27,7 @@ class KrishVoice {
       this.nextAudio=this.ctx.currentTime;
       const url=new URL(base);url.protocol='wss:';url.pathname='/miniapp/user/voice';
       this.ws=new WebSocket(url);this.ws.binaryType='arraybuffer';
-      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider}));
+      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider,consent_version:consentVersion}));
       this.ws.onmessage=e=>{
         if(this.closed)return;
         if(typeof e.data==='string'){
