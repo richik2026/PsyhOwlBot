@@ -87,6 +87,38 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"mood": 2',ai.call_args.args[0])
             self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
             self.assertEqual(ai.await_count,1)
+    async def test_memory_isolation_consent_and_revocation(self):
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        from app.miniapp.memory import remember_from_voice
+        a = api.AuthRequest(init_data=self.auth)
+        b = api.AuthRequest(init_data=signed(self.uid+1))
+        self.assertFalse((await api.memory_list(a, Response()))["enabled"])
+        state = await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth, enabled=True), Response())
+        revision = state["revision"]
+        async with AsyncSessionLocal() as db:
+            user_id = (await get_user_by_telegram_id(db, self.uid)).id
+        self.assertTrue(await remember_from_voice(user_id, revision, "name", "Иван"))
+        self.assertTrue(await remember_from_voice(user_id, revision, "name", "Ваня"))
+        self.assertTrue(await remember_from_voice(user_id, revision, "interest", "Фотография"))
+        state = await api.memory_list(a, Response())
+        self.assertEqual({f["fact"] for f in state["facts"]}, {"Ваня", "Фотография"})
+        fact_id = state["facts"][0]["id"]
+        await api.memory_consent(api.MemoryConsentRequest(init_data=b.init_data, enabled=True), Response())
+        self.assertEqual((await api.memory_list(b, Response()))["facts"], [])
+        with self.assertRaises(HTTPException):
+            await api.memory_delete(api.MemoryDeleteRequest(init_data=b.init_data, id=fact_id), Response())
+        await api.memory_delete(api.MemoryDeleteRequest(init_data=self.auth, id=fact_id), Response())
+        self.assertFalse(await remember_from_voice(user_id, revision, "interest", "Старый сеанс"))
+        state = await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth, enabled=False), Response())
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["facts"], [])
+        self.assertFalse(await remember_from_voice(user_id, state["revision"], "name", "Иван"))
+        await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth, enabled=True), Response())
+        self.assertEqual((await api.memory_list(a, Response()))["facts"], [])
+        await api.clear(a, Response())
+        self.assertFalse((await api.memory_list(a, Response()))["enabled"])
+
     async def test_voice_accounting_and_no_regrant(self):
         from app.database.session import AsyncSessionLocal
         from app.users.service import get_user_by_telegram_id

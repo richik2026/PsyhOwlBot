@@ -187,3 +187,24 @@ deployment order. To run focused checks: from backend,
 `python -m unittest discover -s tests -p 'test_voice*.py' -v`; in gh-pages,
 `node --test tests/capture-pcm.test.cjs`. These use synthetic data, not recorded
 speech. Verify actual iOS/Android Telegram microphone behavior separately.
+
+### Krish long-term memory
+
+Migration 0010 adds per-account opt-in and up to 30 short structured facts
+(200 characters each) to the existing PostgreSQL/Neon database. No new service
+or API key is required. Memory is off by default. In Profile → Privacy →
+Krish Memory users can enable it, add/edit/delete facts, and disable it (which
+deletes all stored facts). Clearing the diary and personal data deletes memory
+as well. The voice agent uses a bounded function to save useful neutral facts
+only, and includes saved facts in subsequent sessions. Yandex uses a system
+conversation item without replacing its saved agent prompt; Qwen/OpenAI use
+additional per-session instructions. Text chat can read memory but does not
+automatically add facts. The current speech provider receives memory context
+only after opt-in and the existing voice consent; the chat provider receives
+it when the enabled text chat is used. Neither audio nor transcript events
+are saved to the database. Manual changes and disabling invalidate older
+session write permissions; an existing provider session may still contain
+earlier context until the call ends. No automatic recovery of prior calls.
+Memory functionality uses the existing database and provider credentials.
+Run migrations before deployment, and verify voice function calling with
+an opted-in account on each configured provider.

@@ -18,6 +18,8 @@ from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge, clien
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
+from app.miniapp.memory import snapshot, remember_from_voice
+from app.miniapp.memory_rules import memory_context, memory_tool, parse_tool_call, tool_output
 from app.miniapp.voice_ledger import claim, reserve, finish
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-voice"])
@@ -89,10 +91,17 @@ async def voice(socket: WebSocket):
             user = await registered_user(db, uid, info)
             user_id = user.id
             style = await get_style(db)
+            memory = await snapshot(db, user_id)
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
         config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
+        session_config = config.session.copy()
+        context = memory_context(memory["facts"]) if memory["enabled"] else None
+        if context:
+            session_config["tools"] = [memory_tool()]
+            if provider != "yandex":
+                session_config["instructions"] = session_config["instructions"] + "\n" + context
         stage = "provider_connect"
         log.info("Voice connecting: %s", provider)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
@@ -111,7 +120,7 @@ async def voice(socket: WebSocket):
                             raise VoiceProviderError(provider_category(evt.get("error")))
                 if provider == "qwen":
                     await asyncio.wait_for(wait_created(), timeout=10)
-                await upstream.send_json({"type":"session.update","session":config.session})
+                await upstream.send_json({"type":"session.update","session":session_config})
                 async def wait_initialized():
                     while True:
                         msg = await upstream.receive()
@@ -128,10 +137,29 @@ async def voice(socket: WebSocket):
                             return PCMRateBridge(16000 if provider == "qwen" else 24000, 24000, capture_rate)
                         if evt.get("type") == "error":
                             error = evt.get("error")
-                            if provider in ("yandex", "qwen"):
+                            if provider in ("yandex", "qwen") and not context:
                                 log.warning("%s SESSION UPDATE ERROR: %s", provider.upper(), startup_error_summary(error))
                             raise VoiceProviderError(provider_category(error))
                 bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
+                if context and provider == "yandex":
+                    # Preserve the saved agent's instructions and voice; add per-user context
+                    # in a system conversation item, not by replacing prompt.id.
+                    import uuid
+                    context_id = "memory_" + uuid.uuid4().hex
+                    await upstream.send_json({"type": "conversation.item.create", "item": {
+                        "id": context_id, "type": "message", "role": "system",
+                        "content": [{"type": "input_text", "text": context}]}})
+                    async def wait_context():
+                        while True:
+                            msg = await upstream.receive()
+                            if msg.type != aiohttp.WSMsgType.TEXT:
+                                raise RuntimeError("Memory context disconnected")
+                            evt = json.loads(msg.data)
+                            if evt.get("type") == "error":
+                                raise VoiceProviderError(provider_category(evt.get("error")))
+                            if evt.get("type") in ("conversation.item.created", "conversation.item.added") and (evt.get("item") or {}).get("id") == context_id:
+                                return
+                    await asyncio.wait_for(wait_context(), timeout=8)
                 stage = "audio"
                 log.info("Voice session initialized: %s capture=%s input=%s output=%s", provider, capture_rate, bridge.input_rate, bridge.output_rate)
 
@@ -183,6 +211,9 @@ async def voice(socket: WebSocket):
                     response_id = None
                     qwen_responding = False
                     qwen_cancel_pending = False
+                    pending_tools = {}
+                    seen_calls = set()
+                    followups = 0
                     async for msg in upstream:
                         if msg.type != aiohttp.WSMsgType.TEXT: break
                         evt = json.loads(msg.data)
@@ -196,6 +227,12 @@ async def voice(socket: WebSocket):
                                     qwen_cancel_pending = False
                                     continue
                             raise VoiceProviderError(provider_category(error))
+                        if context and playing and kind in ("response.output_item.done", "response.function_call_arguments.done") and (not evt.get("response_id") or evt.get("response_id") == response_id):
+                            item = evt.get("item") if kind == "response.output_item.done" else evt
+                            if isinstance(item, dict) and (kind != "response.output_item.done" or item.get("type") == "function_call"):
+                                call = parse_tool_call(item)
+                                if call and call[0] not in seen_calls and len(pending_tools) < 8:
+                                    pending_tools[call[0]] = call[1]
                         if kind == "response.done":
                             qwen_responding = False
                             qwen_cancel_pending = False
@@ -203,6 +240,23 @@ async def voice(socket: WebSocket):
                             if response.get("status") == "failed":
                                 details = response.get("status_details") or {}
                                 raise VoiceProviderError(provider_category(details.get("error")))
+                            if context and pending_tools:
+                                calls, pending_tools = pending_tools, {}
+                                if playing and response.get("status", "completed") == "completed":
+                                    if followups >= 3:
+                                        raise VoiceProviderError("provider")
+                                    followups += 1
+                                    for call_id, fact in calls.items():
+                                        seen_calls.add(call_id)
+                                        ok = False
+                                        if fact:
+                                            try:
+                                                ok = await asyncio.wait_for(remember_from_voice(user_id, memory["revision"], *fact), timeout=4)
+                                            except Exception:
+                                                # No argument values or raw database errors in logs.
+                                                log.warning("Voice memory write failed")
+                                        await forward_budgeted_audio(ready, upstream.send_json, tool_output(call_id, ok))
+                                    await forward_budgeted_audio(ready, upstream.send_json, {"type": "response.create"})
                         if kind == "response.created":
                             playing = True
                             response_id = (evt.get("response") or {}).get("id")
@@ -220,6 +274,8 @@ async def voice(socket: WebSocket):
                                 bridge.downstream(base64.b64decode(evt["delta"], validate=True)), send_lock)
                         elif kind == "input_audio_buffer.speech_started":
                             playing = False
+                            pending_tools.clear()
+                            followups = 0
                             if provider == "qwen" and qwen_responding:
                                 qwen_responding = False
                                 qwen_cancel_pending = True

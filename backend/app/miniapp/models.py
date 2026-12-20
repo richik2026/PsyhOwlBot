@@ -36,3 +36,19 @@ class MiniappPreferences(Base):
     data: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     last_chat_at: Mapped[datetime | None] = mapped_column(DateTime)
     last_note_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class MemoryConsent(Base):
+    __tablename__ = "miniapp_memory_consent"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class MemoryFact(Base):
+    __tablename__ = "miniapp_memory_facts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(20), nullable=False)
+    fact: Mapped[str] = mapped_column(String(200), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
