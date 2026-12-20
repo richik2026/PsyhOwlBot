@@ -77,6 +77,8 @@ async def voice(socket: WebSocket):
             provider = await get_voice_provider(db)
             if not voice_available(provider=provider):
                 raise HTTPException(503, "Голосовое общение пока недоступно")
+            if provider == "qwen" and auth.get("consent_version") != 2:
+                raise HTTPException(403, "Обнови Mini App через /start и подтверди обработку голоса в Alibaba Cloud Qwen")
             consent = auth.get("consent_provider")
             if consent != provider and not (provider == "openai" and consent is None):
                 raise HTTPException(403, "Модель общения изменилась. Начни разговор заново и подтверди обработку голоса.")
