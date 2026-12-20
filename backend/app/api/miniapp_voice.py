@@ -97,19 +97,22 @@ async def voice(socket: WebSocket):
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
-        config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
-        session_config = config.session.copy()
-        context = memory_context(memory["facts"]) if memory["enabled"] else None
-        if context:
-            session_config["tools"] = [memory_tool()]
-            if memory.get("topics"):
-                context += topic_context
-                session_config["tools"].extend(topics.tools())
-            if provider != "yandex":
-                session_config["instructions"] = session_config["instructions"] + "\n" + context
-        stage = "provider_connect"
-        log.info("Voice connecting: %s", provider)
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
+        elapsed = 0
+        remaining = 0
+
+        async def run_segment():
+            nonlocal stage, free, paid, generation, block_start, reason, started, elapsed, remaining
+            config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
+            session_config = config.session.copy()
+            context = memory_context(memory["facts"]) if memory["enabled"] else None
+            if context:
+                session_config["tools"] = [memory_tool()]
+                if memory.get("topics"):
+                    context += topic_context
+                    session_config["tools"].extend(topics.tools())
+                if provider != "yandex":
+                    session_config["instructions"] = session_config["instructions"] + "\n" + context
+            stage = "provider_connect"
             async with client.ws_connect(config.url,
                 params={"model":config.model}, headers=config.headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
                 stage = "session_update"
@@ -170,16 +173,17 @@ async def voice(socket: WebSocket):
 
                 async def meter():
                     nonlocal free, paid, generation, block_start, reason, started
-                    elapsed = 0
+                    nonlocal elapsed, remaining
                     started = time.monotonic()
                     while True:
                         # If a DB request stalls, no audio is forwarded until reservation succeeds.
                         ready.clear()
-                        free = paid = 0
-                        free, paid, generation, remaining = await asyncio.wait_for(reserve(user_id, call_id), timeout=12)
+                        # Resume the unused part of a reservation after a provider rollover.
+                        if not (free or paid):
+                            free, paid, generation, remaining = await asyncio.wait_for(reserve(user_id, call_id), timeout=12)
                         count = free+paid
                         if count <= 0:
-                            reason = generation if generation in ("daily_limit","period_limit","exhausted") else "exhausted"
+                            reason = generation if generation in ("period_limit","exhausted") else "exhausted"
                             return
                         block_start = time.monotonic()
                         await control({"type":"ready" if elapsed == 0 else "balance",
@@ -189,9 +193,6 @@ async def voice(socket: WebSocket):
                         await asyncio.sleep(max(0, block_start+count-time.monotonic()))
                         elapsed += count
                         free = paid = 0
-                        if elapsed >= 3500:
-                            reason = "session_limit"
-                            return
 
                 async def transmit():
                     nonlocal reason
@@ -310,18 +311,43 @@ async def voice(socket: WebSocket):
                         elif kind == "response.output_audio.done" and current_audio:
                             await forward_budgeted_audio(ready, socket.send_json,
                                 {"type":"listening"}, send_lock)
-                    reason = "error"
+                    return "provider_closed"
                 tasks = [asyncio.create_task(fn()) for fn in (meter, transmit, receive)]
                 try:
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     for task in done:
                         task.result()
+                    return done == {tasks[2]} and tasks[2].result() == "provider_closed"
                 finally:
                     ready.clear()
                     for task in tasks: task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
+
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
+            while True:
+                try:
+                    closed = await run_segment()
+                except aiohttp.ClientConnectionError:
+                    if stage != "audio":
+                        raise
+                    closed = True
+                if not closed:
+                    break
+                # Only renew established sessions. Avoid a tight retry loop on outages.
+                if provider != "yandex" or time.monotonic() - started < 30:
+                    reason = "error"
+                    break
+                used = min(free + paid, math.ceil(time.monotonic() - block_start))
+                elapsed += used
+                paid -= max(0, used - free)
+                free = max(0, free - used)
+                block_start = 0
+                await control({"type":"renewing"})
+                async with AsyncSessionLocal() as db:
+                    memory = await snapshot(db, user_id)
+                    topic_context = topics.recent_context(await summaries(db, user_id, 15)) if memory.get("topics") else ""
     except HTTPException as exc:
-        reason = "exhausted" if exc.status_code == 402 else ("daily_limit" if exc.status_code==429 and "Дневной" in str(exc.detail) else "period_limit" if exc.status_code==429 else "unavailable")
+        reason = "exhausted" if exc.status_code == 402 else ("period_limit" if exc.status_code==429 else "unavailable")
         try: await control({"type":"error","message":exc.detail,"reason":reason})
         except Exception: pass
     except (VoiceProviderError, aiohttp.WSServerHandshakeError) as exc:
@@ -344,7 +370,7 @@ async def voice(socket: WebSocket):
         if call_id:
             try:
                 # Any abnormal process death can consume at most the last 10-second reservation.
-                unused = max(0, free+paid-math.ceil(max(0,time.monotonic()-block_start))) if block_start else 0
+                unused = max(0, free+paid-math.ceil(max(0,time.monotonic()-block_start))) if block_start else free+paid
                 paid_refund = min(paid, unused)
                 await finish(user_id, call_id, unused-paid_refund, paid_refund, generation)
             except Exception:

@@ -10,9 +10,9 @@ router = Router()
 
 @router.message(F.text == "💳 Подписка")
 async def subscription_handler(message: Message) -> None:
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[purchase_button("🤍 Оформить подписку")]])
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[purchase_button("🤍 Выбрать пакет")]])
     await message.answer(
-        "Выбери удобный тариф Совёнка: Знакомство, Plus или Premium."
+        "Выбери пакет на 1, 4, 12, 24 или 36 часов."
         + (" Оплата временно недоступна." if os.getenv("TRIBUTE_DIGITAL_CHECKOUT_ENABLED")!="true" else ""),
         reply_markup=keyboard,
     )
@@ -26,11 +26,10 @@ async def payment_support(message: Message, state: FSMContext):
 async def payment_terms(message: Message):
     await message.answer(
         "Условия доступа к Совёнку\n\n"
-        "Знакомство: 25 минут на 7 дней. Plus: 3 600 минут на 30 дней. "
-        "Premium: 3 периода по 3 600 минут на 30 дней, всего 10 800 минут на 90 дней.\n"
-        "Plus и Premium: максимум 120 минут разговоров в сутки, новый день по Москве. "
-        "Новый оплаченный пакет действует с момента подтверждения платежа; "
-        "остатки не переходят в следующий период. Покупки разовые, автопродления нет. "
+        "Новые пакеты на 1, 4, 12, 24 или 36 часов бессрочные. "
+        "Время суммируется. Можно потратить весь остаток за один разговор или за несколько. "
+        "Суточного лимита и автопродления нет. У старых покупок сохраняются сроки. "
+        "Доплата до 4 часов добавляет 3 часа к балансу. "
         "Подарочные минуты отдельные. Оплата — через Tribute в Telegram. "
         "Цена в Stars отображается перед подтверждением платежа. "
         "При проблеме с оплатой или возвратом напиши /paysupport."

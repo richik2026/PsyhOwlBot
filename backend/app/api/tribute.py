@@ -141,7 +141,7 @@ async def digital_event(event):
         for index in range(plan.periods):
             start = now+timedelta(days=index*plan.days)
             db.add(PaidPackage(purchase_id=purchase,user_id=user.id,plan=plan.code,
-                starts_at=start,ends_at=start+timedelta(days=plan.days),
+                starts_at=start,ends_at=start+timedelta(days=plan.days) if plan.days else None,
                 total_seconds=plan.seconds,used_seconds=0))
         await db.commit()
         return {"status":"ok"}

@@ -69,7 +69,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         return await api.profile(self.payload, Response())
     async def test_real_account_mood_and_admin(self):
         a=await self.profile()
-        self.assertEqual(a["welcome_seconds"],1500)
+        self.assertEqual(a["welcome_seconds"],300)
         self.assertEqual(a["moods"],[])
         self.assertFalse(a["is_admin"])
         self.assertEqual(a["since"],a["today"])
@@ -188,7 +188,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 a=await self.profile()
             self.assertTrue(a["has_subscription"])
             self.assertEqual(a["paid_seconds"],216000)
-            self.assertEqual(a["welcome_seconds"],1500)
+            self.assertEqual(a["welcome_seconds"],300)
             self.assertTrue(a["checkout_url"].endswith("s12Ac"))
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1", "Requires isolated migrated PostgreSQL")

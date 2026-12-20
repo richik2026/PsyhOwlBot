@@ -26,7 +26,7 @@ class PaidPackage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     plan: Mapped[str] = mapped_column(String(20), nullable=False)
     starts_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    ends_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     total_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     used_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 

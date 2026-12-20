@@ -80,7 +80,7 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
             .where(PaidPackage.user_id.in_(ids)).group_by(PaidPackage.user_id))).all())
     if ids:
         packages = (await session.scalars(select(PaidPackage).join(TributePurchase,TributePurchase.id==PaidPackage.purchase_id)
-            .where(PaidPackage.user_id.in_(ids),PaidPackage.ends_at>now,TributePurchase.refunded_at.is_(None)))).all()
+            .where(PaidPackage.user_id.in_(ids),(PaidPackage.ends_at.is_(None) | (PaidPackage.ends_at>now)),TributePurchase.refunded_at.is_(None)))).all()
         for package in packages:
             package_map[package.user_id].append(package)
     users = []

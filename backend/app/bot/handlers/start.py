@@ -38,6 +38,10 @@ def minutes_text(seconds: int) -> str:
 
 def subscriber_caption(subscription: Subscription, welcome_seconds: int, plan_name="Совёнок Plus", daily_left=None, future_seconds=0) -> str:
     left = max(0, subscription.total_seconds - subscription.used_seconds)
+    if subscription.active_until is None:
+        return ("<b>С возвращением! Рад, что ты здесь</b> 🦉\n\n"
+                f"На разговоры осталось <b>{minutes_text(left + welcome_seconds)}</b>.\n"
+                "Можешь говорить сколько захочешь в пределах остатка или продолжить позже.")
     end = subscription.active_until.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Moscow"))
     months = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
     until = f"{end.day} {months[end.month-1]} {end.year}"
@@ -79,7 +83,7 @@ async def start_handler(message: Message, session: AsyncSession):
     if active:
         from types import SimpleNamespace
         summary = SimpleNamespace(total_seconds=quota["paid_total_seconds"],
-            used_seconds=quota["paid_used_seconds"],active_until=datetime.fromisoformat(quota["active_until"].removesuffix("Z")))
+            used_seconds=quota["paid_used_seconds"],active_until=datetime.fromisoformat(quota["active_until"].removesuffix("Z")) if quota["active_until"] else None)
         caption = subscriber_caption(summary,user.welcome_seconds,quota["plan_name"] or "Совёнок",
             quota["daily_remaining_seconds"],quota["future_paid_seconds"])
     else:

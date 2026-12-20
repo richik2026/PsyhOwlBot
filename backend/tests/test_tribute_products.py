@@ -21,7 +21,7 @@ def raw(plan,index):
         "link":"https://t.me/tribute/app?startapp=p"+plan.link_code,
         "webLink":"https://web.tribute.tg/p/"+plan.link_code,
         "description":"180 часов" if plan.code=="premium" else ""}
-ROWS=[raw(p,i+101) for i,p in enumerate(PLANS.values())]
+ROWS=[raw(p,i+101) for i,p in enumerate(p for p in PLANS.values() if p.link_code)]
 CATALOG=verified_products(ROWS)
 
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
@@ -53,13 +53,24 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         _,reports,_=audit_products([wrong])
         self.assertIn("NEW",reports["intro"]["checks"][0])
 
-    def test_quota_future_periods_and_daily_limit(self):
+    async def test_switch_and_upgrade_window(self):
+        from app.miniapp.entitlements import can_upgrade
+        now=datetime.utcnow()
+        order=SimpleNamespace(plan="hour1", starts_at=now)
+        self.assertTrue(can_upgrade([order], now))
+        self.assertFalse(can_upgrade([order], now+timedelta(hours=48)))
+        self.assertFalse(can_upgrade([order,SimpleNamespace(plan="extra3",starts_at=now)],now))
+        products={**CATALOG,"hour1":{"url":"new"}}
+        with patch.dict(os.environ,{"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"true"}),patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=products)):
+            self.assertEqual(await checkout_urls(False),{"hour1":"new"})
+
+    def test_quota_future_periods_without_daily_limit(self):
         now=datetime.utcnow()
         p=lambda start,end:SimpleNamespace(plan="premium",starts_at=now+timedelta(days=start),ends_at=now+timedelta(days=end),total_seconds=216000,used_seconds=0)
         data=balances(SimpleNamespace(welcome_seconds=1500),None,now,[p(-1,29),p(29,59),p(59,89)],7200)
         self.assertEqual(data["paid_seconds"],216000)
         self.assertEqual(data["future_paid_seconds"],432000)
-        self.assertEqual(data["call_available_seconds"],0)
+        self.assertEqual(data["call_available_seconds"],217500)
         self.assertEqual(data["remaining_seconds"],217500)
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
@@ -102,7 +113,7 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                 p=await profile()
                 self.assertEqual(p["paid_seconds"],216000)
                 self.assertEqual(p["future_paid_seconds"],432000)
-                self.assertEqual(p["call_available_seconds"],7200)
+                self.assertEqual(p["call_available_seconds"],216300)
                 async with AsyncSessionLocal() as db:
                     u=await get_user_by_telegram_id(db,uid)
                     user_id=u.id
@@ -112,12 +123,9 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                     await db.commit()
                 call=await claim(user_id)
                 first=await reserve(user_id,call)
-                self.assertEqual(first[:2],(0,5))
-                self.assertEqual((await reserve(user_id,call))[:2],(0,0))
+                self.assertEqual(first[:2],(0,10))
+                self.assertEqual((await reserve(user_id,call))[:2],(0,10))
                 await finish(user_id,call)
-                with self.assertRaises(HTTPException) as ctx:
-                    await claim(user_id)
-                self.assertEqual(ctx.exception.status_code,429)
                 refund=event("digital_product_refunded",103,1299000,purchase)
                 self.assertEqual((await post(refund)).json()["status"],"refunded")
                 self.assertEqual((await post(refund)).json()["status"],"already_processed")
@@ -136,3 +144,23 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(sum(s.amount for s in sales),399)
                     packages=(await db.scalars(select(PaidPackage).where(PaidPackage.user_id==user_id))).all()
                     self.assertEqual(len(packages),4)
+
+                # One payment per permanent pack. Duplicate delivery and refund
+                # only affect the corresponding purchased seconds.
+                from app.payments.tribute.catalog import PACKS
+                from dataclasses import replace
+                rows=[raw(replace(PLANS[k],link_code=k), i) for i,k in enumerate(PACKS,201)]
+                with patch.dict(os.environ, {"TRIBUTE_PRODUCT_"+k.upper():k for k in PACKS}):
+                    products=verified_products(rows)
+                self.assertEqual(set(products),set(PACKS))
+                with patch.object(tribute,"catalog",new=AsyncMock(return_value=products)):
+                    for i,k in enumerate(PACKS,201):
+                        order=event("new_digital_product",i,PLANS[k].rub_kopecks,purchase+i)
+                        self.assertEqual((await post(order)).json()["status"],"ok")
+                        self.assertEqual((await post(order)).json()["status"],"already_processed")
+                    data=await profile()
+                    self.assertEqual(data["permanent_seconds"],80*3600)
+                    self.assertIsNone(data["active_until"])
+                    self.assertEqual(data["call_available_seconds"],80*3600+1500)
+                    self.assertEqual((await post(event("digital_product_refunded",203,899000,purchase+203))).json()["status"],"refunded")
+                    self.assertEqual((await profile())["permanent_seconds"],68*3600)

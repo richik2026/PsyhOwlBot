@@ -25,6 +25,19 @@ PLANS = {
 }
 
 
+# Old codes remain valid for delayed webhooks and refunds only.
+PACKS = {
+    "hour1": ("Знакомство", 1, 990),
+    "hour4": ("Поддержка", 4, 3290),
+    "hour12": ("Гармония", 12, 8990),
+    "hour24": ("Равновесие", 24, 15990),
+    "hour36": ("Без границ", 36, 21990),
+    "extra3": ("Доплата до 4 часов", 3, 2300),
+}
+for code, (name, hours, rubles) in PACKS.items():
+    PLANS[code] = Plan(code, name, "", rubles * 100, 0, 1, hours * 3600)
+
+
 def link_code(plan):
     code = os.getenv("TRIBUTE_PRODUCT_" + plan.code.upper()) or plan.link_code
     return code if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", code) else ""
@@ -64,7 +77,7 @@ def audit_products(rows):
         report = {"expected_code":_safe_code(code),"reason":None,"checks":[]}
         reports[p.code] = report
         if not code or codes.count(code)!=1:
-            report["reason"]="Неверный или повторяющийся код товара в Timeweb"
+            report["reason"]="Укажи уникальный код TRIBUTE_PRODUCT_"+p.code.upper()+" в Timeweb"
             continue
         candidates = [r for r in rows if code in _url_details(r)]
         # Never match by title or price alone. Show only safe link codes as hints.
@@ -128,7 +141,7 @@ async def catalog():
         _cache = None
         return {}
     codes = tuple(link_code(p) for p in PLANS.values())
-    if not all(codes) or len(set(codes)) != len(codes):
+    if not any(codes):
         _cache = None
         return {}
     # Cache only successful reads. No key is ever returned to the browser or written to logs.
@@ -149,7 +162,7 @@ async def catalog():
                     raise ValueError("Invalid catalog response")
                 rows.extend(batch)
                 result,reports,count = audit_products(rows)
-                if len(result) == len(PLANS) or len(batch) < 100:
+                if len(batch) < 100:
                     _cache = (cache_key, now+60, result,reports,count)
                     return result
     raise ValueError("Catalog exceeds page limit")
@@ -164,8 +177,13 @@ async def checkout_urls(owner=False):
         products = await catalog()
     except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, AttributeError):
         return {}
+    # Switch only once a verified replacement is available.
+    if not any(code in products for code in PACKS if code != "extra3"):
+        return {code: product["url"] for code,product in products.items()
+                if code not in PACKS and (live or code=="intro")
+                and (code!="premium" or os.getenv("TRIBUTE_PREMIUM_ENABLED")=="true")}
     return {code: product["url"] for code,product in products.items()
-            if (live or code=="intro") and (code!="premium" or os.getenv("TRIBUTE_PREMIUM_ENABLED")=="true")}
+            if code in PACKS and (live or code=="hour1")}
 
 async def merchant_status():
     """Only the project owner sees these non-secret diagnostics."""

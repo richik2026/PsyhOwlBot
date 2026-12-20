@@ -35,6 +35,12 @@ services:
       - TRIBUTE_PRODUCT_INTRO
       - TRIBUTE_PRODUCT_PLUS
       - TRIBUTE_PRODUCT_PREMIUM
+      - TRIBUTE_PRODUCT_HOUR1
+      - TRIBUTE_PRODUCT_HOUR4
+      - TRIBUTE_PRODUCT_HOUR12
+      - TRIBUTE_PRODUCT_HOUR24
+      - TRIBUTE_PRODUCT_HOUR36
+      - TRIBUTE_PRODUCT_EXTRA3
     # Timeweb Caddy needs an explicit host-to-container port mapping.
     # The API remains on container port 8000; host port 9000 is the proxy upstream.
     # If successive rolling deployments overlap, stop the old deployment before retrying.
@@ -67,6 +73,12 @@ services:
       - TRIBUTE_PRODUCT_INTRO
       - TRIBUTE_PRODUCT_PLUS
       - TRIBUTE_PRODUCT_PREMIUM
+      - TRIBUTE_PRODUCT_HOUR1
+      - TRIBUTE_PRODUCT_HOUR4
+      - TRIBUTE_PRODUCT_HOUR12
+      - TRIBUTE_PRODUCT_HOUR24
+      - TRIBUTE_PRODUCT_HOUR36
+      - TRIBUTE_PRODUCT_EXTRA3
       - TRIBUTE_TOKEN
       - TELEGRAM_PROXY
     depends_on:

@@ -1,11 +1,11 @@
-"""Reserve server-owned seconds and enforce daily limits before forwarding audio."""
+"""Reserve server-owned seconds before forwarding audio."""
 from datetime import datetime, timedelta
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import lock_user, subscription_for, balances, packages_for, day_for
-from app.miniapp.entitlements import moscow_day, seconds_until_midnight
+from app.miniapp.entitlements import moscow_day
 from app.miniapp.models import VoiceCall
 from app.payments.tribute.models import VoiceDay,PaidPackage
 
@@ -26,8 +26,6 @@ async def claim(user_id):
         day=await day_for(db,user_id,now)
         quota=balances(user,sub,now,packages,day.seconds if day else 0)
         if not quota["call_available_seconds"]:
-            if quota["remaining_seconds"]:
-                raise HTTPException(429,"Дневной лимит исчерпан. Возвращайся завтра (МСК).")
             if quota["future_paid_seconds"]:
                 raise HTTPException(429,"Минуты текущего периода закончились. Дождись следующего периода.")
             raise HTTPException(402,"Минуты разговора закончились")
@@ -52,18 +50,18 @@ async def reserve(user_id,call_id):
         day=await day_for(db,user_id,now)
         quota=balances(user,sub,now,packages,day.seconds if day else 0)
         # Reserve at most one paid source per block, earliest expiry first.
-        pool=[(p.ends_at,"package",p) for p in packages if p.starts_at<=now<p.ends_at and p.total_seconds>p.used_seconds]
+        pool=[(p.ends_at,"package",p) for p in packages if p.starts_at<=now and (p.ends_at is None or now<p.ends_at) and p.total_seconds>p.used_seconds]
         if sub and sub.active_until>now and sub.total_seconds>sub.used_seconds:
             pool.append((sub.active_until,"legacy",sub))
-        pool.sort(key=lambda t:t[0])
+        pool.sort(key=lambda t:t[0] or datetime.max)
         source=pool[0] if pool else None
         paid_available=min(source[2].total_seconds-source[2].used_seconds,
-            max(0,int((source[0]-now).total_seconds()))) if source else 0
-        limit=min(CHUNK_SECONDS,quota["call_available_seconds"],seconds_until_midnight(now))
+            max(1,int((source[0]-now).total_seconds())) if source[0] else CHUNK_SECONDS) if source else 0
+        limit=min(CHUNK_SECONDS,quota["call_available_seconds"])
         free,paid=allocation(quota["welcome_seconds"],paid_available,limit)
         count=free+paid
         if not count:
-            reason = "daily_limit" if quota["remaining_seconds"] and (quota["daily_remaining_seconds"]==0 or seconds_until_midnight(now)==0) else "period_limit" if quota["future_paid_seconds"] else "exhausted"
+            reason = "period_limit" if quota["future_paid_seconds"] else "exhausted"
             return 0,0,reason,quota["remaining_seconds"]
         user.welcome_seconds-=free
         generation=(source[1] if paid else "free",source[2].id if paid else None,moscow_day(now),source[0] if paid else None)
