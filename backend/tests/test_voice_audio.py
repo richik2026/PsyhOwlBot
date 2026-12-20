@@ -62,3 +62,14 @@ class PCMBridgeTests(unittest.TestCase):
         self.assertEqual(bridge.downstream(b"\x00\x00"), b"\x00\x00")
         with self.assertRaises(ValueError):
             PCMRateBridge.from_yandex_session({"audio":{"input":{"format":{"type":"audio/opus"}}}})
+
+    def test_yandex_pcm_default_fields_and_aliases(self):
+        from app.miniapp.voice_audio import PCMRateBridge
+        bridge = PCMRateBridge.from_yandex_session({"audio": {
+            "input": {"format": {"type": "pcm16", "rate": "44100"}},
+            "output": {"format": {"type": None, "rate": None}}}})
+        self.assertEqual((bridge.input_rate, bridge.output_rate), (44100, 44100))
+        bridge = PCMRateBridge.from_yandex_session({"audio": {
+            "input": {"format": "pcm16"},
+            "output": {"format": {"type": "audio/pcm", "sample_rate": 16000}}}})
+        self.assertEqual((bridge.input_rate, bridge.output_rate), (44100, 16000))

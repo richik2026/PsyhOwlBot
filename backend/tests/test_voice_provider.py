@@ -31,8 +31,9 @@ class VoiceProviderTests(unittest.TestCase):
             self.assertEqual(c.headers["Authorization"], "Api-Key test")
             self.assertEqual(c.headers["x-data-logging-enabled"], "false")
             self.assertNotIn("instructions", c.session)
-            self.assertNotIn("audio", c.session)
-            self.assertEqual(c.session, {"type":"realtime","prompt":{"id":"agent","variables":{}}})
+            self.assertEqual(c.session["type"], "realtime")
+            for direction in ("input", "output"):
+                self.assertEqual(c.session["audio"][direction], {"format":{"type":"audio/pcm","rate":44100}})
 
     def test_missing_agent_fails_closed(self):
         with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex", "OPENAI_API_KEY":"test"}, clear=True):

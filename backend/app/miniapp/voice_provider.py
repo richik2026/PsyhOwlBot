@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 
 from app.miniapp.voice_profile import realtime_model, session_settings
+from app.miniapp.voice_audio import YANDEX_PCM_RATE
 
 YANDEX_MODEL = "speech-realtime-deepseek-v4-flash"
 
@@ -33,14 +34,16 @@ def connection(*, owner, uid, instructions, style):
         folder = os.environ["YANDEX_CLOUD_FOLDER_ID"].strip()
         model = os.getenv("YANDEX_REALTIME_MODEL", "").strip() or YANDEX_MODEL
         # The saved agent supplies its own prompt, voice and turn settings.
-        # Use the saved agent exactly as in the official generated example.
-        # The audio bridge adapts the sample rate separately.
+        # Explicit PCM transport matches the documented saved-agent integration.
+        # Voice, prompt, and VAD still come from the agent.
         return VoiceConnection(provider,
             "wss://ai.api.cloud.yandex.net/v1/realtime/openai",
             f"gpt://{folder}/{model}",
             {"Authorization": "Api-Key " + os.environ["YANDEX_CLOUD_API_KEY"].strip(),
              "x-data-logging-enabled": "false"},
-            {"type": "realtime", "prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip(), "variables": {}}})
+            {"type": "realtime", "prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip(), "variables": {}},
+             "audio": {direction: {"format": {"type": "audio/pcm", "rate": YANDEX_PCM_RATE}}
+                       for direction in ("input", "output")}})
     model = realtime_model()
     return VoiceConnection(provider, "wss://api.openai.com/v1/realtime", model,
         {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],

@@ -105,8 +105,8 @@ async def voice(socket: WebSocket):
                             if provider == "yandex":
                                 try:
                                     return PCMRateBridge.from_yandex_session(evt.get("session") or {})
-                                except ValueError:
-                                    log.warning("Yandex Realtime session returned unsupported audio format")
+                                except ValueError as exc:
+                                    log.warning("Yandex Realtime session returned unsupported audio format: %s", exc)
                                     raise VoiceProviderError("provider") from None
                             return PCMRateBridge(24000, 24000)
                         if evt.get("type") == "error":

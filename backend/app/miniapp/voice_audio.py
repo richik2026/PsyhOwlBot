@@ -22,6 +22,39 @@ async def forward_budgeted_audio(ready, send, payload, lock=None):
 
 # Production image uses Python 3.12. Convert streaming PCM16, not individual
 # independent fragments: ratecv state preserves the sample phase.
+YANDEX_PCM_RATE = 44100
+
+
+def yandex_pcm_format(session, direction):
+    audio = session.get("audio") or {}
+    side = audio.get(direction) or {}
+    fmt = side.get("format")
+    # Explicitly request PCM16; some session serializers omit default fields
+    # or represent a PCM format by its short name.
+    if isinstance(fmt, str):
+        fmt = {"type": fmt}
+    if fmt is None:
+        fmt = {}
+    if not isinstance(fmt, dict):
+        raise ValueError(f"{direction}: format object is {type(fmt).__name__}")
+    kind = fmt.get("type") or "audio/pcm"
+    rate = fmt.get("rate")
+    if rate is None:
+        rate = fmt.get("sample_rate")
+    if rate is None:
+        rate = YANDEX_PCM_RATE
+    if isinstance(rate, str) and rate.isascii() and rate.isdigit() and len(rate) <= 6:
+        rate = int(rate)
+    normalized = kind.strip().lower() if isinstance(kind, str) else ""
+    if normalized not in {"audio/pcm", "pcm", "pcm16", "pcm_s16le", "audio/pcm16"}:
+        safe_kind = normalized if len(normalized) <= 32 and normalized.replace("/", "").replace("_", "").replace("-", "").isalnum() else "<unknown>"
+        raise ValueError(f"{direction}: unsupported codec {safe_kind}")
+    if type(rate) is not int or not 8000 <= rate <= 48000:
+        safe_rate = rate if type(rate) is int else type(rate).__name__
+        raise ValueError(f"{direction}: unsupported rate {safe_rate}")
+    return rate
+
+
 class PCMRateBridge:
     def __init__(self, input_rate, output_rate):
         self.input_rate = input_rate
@@ -30,15 +63,8 @@ class PCMRateBridge:
 
     @staticmethod
     def from_yandex_session(session):
-        audio = session.get("audio") or {}
-        rates = []
-        for direction in ("input", "output"):
-            fmt = (audio.get(direction) or {}).get("format") or {}
-            rate = fmt.get("rate", 44100)
-            if fmt.get("type", "audio/pcm") != "audio/pcm" or type(rate) is not int or not 8000 <= rate <= 48000:
-                raise ValueError("Unsupported PCM format")
-            rates.append(rate)
-        return PCMRateBridge(*rates)
+        return PCMRateBridge(*(yandex_pcm_format(session, direction)
+                               for direction in ("input", "output")))
 
     def upstream(self, pcm):
         if self.input_rate == 24000:
