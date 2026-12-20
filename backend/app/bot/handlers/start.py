@@ -66,17 +66,16 @@ async def start_handler(message: Message, session: AsyncSession):
     uid = message.from_user.id
     # A missing/invalid code never creates attribution. A self-referral is also ignored.
     referrer_admin_id = await resolve_referrer_admin_id(session, start_parameter, uid)
-    admin = await ensure_whitelist_admin(session, telegram_id=uid, username=message.from_user.username)
+    await ensure_whitelist_admin(session, telegram_id=uid, username=message.from_user.username)
     user, _ = await get_or_create_user(session, telegram_id=uid, username=message.from_user.username,
         first_name=message.from_user.first_name, referrer_admin_id=referrer_admin_id)
     subscription = await get_subscription(session, user.id)
-    is_admin = bool(admin and admin.is_active and admin.role in {"ADMIN", "SUPER_ADMIN"})
     now = datetime.utcnow()
     packages = await packages_for(session,user.id,now)
     day = await day_for(session,user.id,now)
     quota = balances(user,subscription,now,packages,day.seconds if day else 0)
     active = quota["has_subscription"]
-    # Preserve both banners, inline button layouts and the exact non-subscriber greeting.
+    # Preserve both banners and personalized captions; the menu is universal.
     if active:
         from types import SimpleNamespace
         summary = SimpleNamespace(total_seconds=quota["paid_total_seconds"],
@@ -86,7 +85,7 @@ async def start_handler(message: Message, session: AsyncSession):
     else:
         caption=NEW_USER_WELCOME
     image = SUBSCRIBER_WELCOME_IMAGE if active else UNSUBSCRIBED_WELCOME_IMAGE
-    markup = main_menu(is_admin=is_admin, has_subscription=active) if is_admin or active else new_user_menu()
+    markup = main_menu()
     await session.commit()
     await message.answer_photo(FSInputFile(image), caption=caption, parse_mode="HTML", reply_markup=markup)
 

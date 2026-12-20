@@ -84,13 +84,20 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
             from app.bot.keyboards.main import main_menu
             self.assertEqual(kwargs["reply_markup"], main_menu(has_subscription=True))
 
-    async def test_admin_without_subscription_retains_admin_keyboard(self):
-        from app.bot.keyboards.main import main_menu
-        message = await self.invoke_start(created=False, admin=SimpleNamespace(is_active=True, role="ADMIN"))
-        kwargs = message.answer_photo.call_args.kwargs
-        self.assertEqual(kwargs["caption"], start.NEW_USER_WELCOME)
-        self.assertEqual(kwargs["reply_markup"], main_menu(is_admin=True))
-        
+    async def test_all_roles_and_subscription_states_share_regular_keyboard(self):
+        for role in (None, "ADMIN", "SUPER_ADMIN"):
+            for subscribed in (False, True):
+                with self.subTest(role=role, subscribed=subscribed):
+                    admin = SimpleNamespace(is_active=True, role=role) if role else None
+                    subscription = self.subscription() if subscribed else None
+                    message = await self.invoke_start(created=False, admin=admin, subscription=subscription)
+                    kwargs = message.answer_photo.call_args.kwargs
+                    self.assertEqual(kwargs["reply_markup"], new_user_menu())
+                    if subscribed:
+                        self.assertIn("С возвращением!", kwargs["caption"])
+                    else:
+                        self.assertEqual(kwargs["caption"], start.NEW_USER_WELCOME)
+
     async def test_information_callbacks_answer(self):
         for handler in (start.welcome_help, start.welcome_about):
             with self.subTest(handler=handler.__name__):

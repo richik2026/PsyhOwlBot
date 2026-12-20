@@ -46,11 +46,17 @@ class SignatureTests(unittest.TestCase):
                 api.verified_user_id(signed(uid=value), TOKEN, NOW)
 
     def test_menu_links(self):
-        for admin, subscriber in ((False, False), (False, True), (True, True)):
-            buttons = [button for row in main_menu(admin, subscriber).inline_keyboard for button in row]
-            links = [button.web_app.url for button in buttons if button.web_app]
-            self.assertTrue(any("richik2026.github.io/PsyhOwlBot/" in link for link in links))
-            self.assertEqual(any("screen=admin" in link for link in links), admin)
+        expected = main_menu().model_dump()
+        for admin, subscriber in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(admin=admin, subscriber=subscriber):
+                menu = main_menu(admin, subscriber)
+                self.assertEqual(menu.model_dump(), expected)
+                buttons = [button for row in menu.inline_keyboard for button in row]
+                links = [button.web_app.url for button in buttons if button.web_app]
+                self.assertEqual(len(links), 1)
+                self.assertIn("richik2026.github.io/PsyhOwlBot/", links[0])
+                self.assertNotIn("screen=admin", links[0])
+                self.assertNotIn("admin_panel", [button.callback_data for button in buttons])
 
 
 class PermissionsTests(unittest.IsolatedAsyncioTestCase):

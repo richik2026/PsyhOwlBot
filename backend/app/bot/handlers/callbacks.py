@@ -1,9 +1,10 @@
 from aiogram import Router, F
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, Message
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.handlers.admin import open_admin_panel
+from app.bot.keyboards.main import main_menu
 from app.bot.states.reels import ReelsStates
 from app.admins.service import get_admin_by_telegram_id
 from app.referrals.service import get_or_create_admin_referral, build_referral_url
@@ -16,15 +17,28 @@ async def is_admin(session: AsyncSession, telegram_id: int, username: str | None
     return admin and admin.is_active
 
 
-@router.callback_query(F.data == "admin_panel")
-async def admin_panel_callback(callback: CallbackQuery, session: AsyncSession):
-    await callback.answer()
+async def refresh_menu_message(callback: CallbackQuery):
+    if not isinstance(callback.message, Message):
+        return
+    try:
+        await callback.message.edit_reply_markup(reply_markup=main_menu())
+    except TelegramBadRequest:
+        # A stale or inaccessible legacy message may not be editable.
+        await callback.message.answer("Главное меню Совёнка", reply_markup=main_menu())
 
-    await open_admin_panel(
-        session,
-        callback.from_user.id,
-        callback.message.answer,
-    )
+
+@router.callback_query(F.data == "admin_panel")
+async def admin_panel_callback(callback: CallbackQuery):
+    # Old welcome messages can still have this button. Replace their keyboard
+    # rather than opening the old chat dashboard.
+    await callback.answer("Админ-панель теперь в профиле Mini App.")
+    await refresh_menu_message(callback)
+
+
+@router.callback_query(F.data == "main_menu")
+async def main_menu_callback(callback: CallbackQuery):
+    await callback.answer()
+    await refresh_menu_message(callback)
 
 
 @router.callback_query(F.data == "my_referral")
