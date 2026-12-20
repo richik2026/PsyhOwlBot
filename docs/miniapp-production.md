@@ -190,32 +190,12 @@ speech. Verify actual iOS/Android Telegram microphone behavior separately.
 
 ### Krish long-term memory
 
-Migration 0010 adds per-account opt-in and up to 30 short structured facts
-(200 characters each) to the existing PostgreSQL/Neon database. No new service
-or API key is required. Memory is off by default. In Profile → Privacy →
-Krish Memory users can enable it, request a copy, and disable it (which
-deletes all stored facts). Clearing the diary and personal data deletes memory
-as well. The voice agent uses a bounded function to save useful neutral facts
-only, and includes saved facts in subsequent sessions. Yandex uses a system
-conversation item without replacing its saved agent prompt; Qwen/OpenAI use
-additional per-session instructions. Text chat can read memory but does not
-automatically add facts. The current speech provider receives memory context
-only after opt-in and the existing voice consent; the chat provider receives
-it when the enabled text chat is used. Neither audio nor transcript events
-are saved to the database. Manual changes and disabling invalidate older
-session write permissions; an existing provider session may still contain
-earlier context until the call ends. No automatic recovery of prior calls.
-Memory functionality uses the existing database and provider credentials.
-Run migrations before deployment, and verify voice function calling with
-an opted-in account on each configured provider.
-
-Migration 0011 adds a separate opt-in for conversation summaries. Existing
-fact-only accounts remain fact-only until they opt in. With consent, a voice
-agent can call save_topic during a call. The same topic in the same call is
-updated in place. The newest 60 topic summaries per account are retained,
-including an optional open question. The three newest are loaded at voice
-startup. find_topic searches by keyword prefixes, with recent matches first
-on ties. Chat can read matches but does not write summaries. If the model
-does not call the tool or the call stops before a checkpoint, that portion
-cannot be recovered. The settings screen only retrieves status by default.
-Disabling memory or clearing personal data removes facts and summaries.
+Accounts without a recorded preference default to facts and conversation topics
+(revision zero). Reading settings does not record agreement acceptance. Existing
+choices, including disabling memory and facts-only mode, survive login. Clearing
+personal data or turning memory off deletes stored facts and summaries and
+invalidates earlier session writes. Profile → Memory provides controls and export.
+Voice startup shows the active setting. Up to 30 facts and 1000 topic summaries
+are retained. The agent can request older topics by keyword and receives up to
+15 recent summaries for context. Chat reads relevant summaries. Audio and full
+transcripts are not stored. Changes take effect on the next call.

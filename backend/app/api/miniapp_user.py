@@ -17,7 +17,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai, INSTRUCTIONS
-from app.miniapp.memory import snapshot, change_consent, edit_fact, remember, summaries
+from app.miniapp.memory import settings as memory_settings, snapshot, change_consent, edit_fact, remember, summaries
 from app.miniapp.memory_rules import clean_fact
 from app.miniapp import topics
 from app.miniapp.voice_profile import DEFAULT_STYLE, VOICES, STYLE_PROMPTS
@@ -120,7 +120,8 @@ async def profile(payload: CalendarRequest, response: Response):
         quota = balances(user,sub,now,packages,day.seconds if day else 0)
         urls = await checkout_urls(owner=uid==MAIN_ADMIN_TELEGRAM_ID)
         provider = await get_voice_provider(session)
-        return {**quota, "is_admin": bool(admin), "first_name": user.first_name,
+        memory = await memory_settings(session, user.id)
+        return {**quota, "memory_enabled": memory.enabled, "memory_topics": memory.topics, "is_admin": bool(admin), "first_name": user.first_name,
             "since": started.isoformat(), "today": today.isoformat(),
             "call_count": count, "spoken_seconds": seconds,
             "history": [{"at": r.started_at.isoformat()+"Z", "seconds": r.seconds} for r in rows],

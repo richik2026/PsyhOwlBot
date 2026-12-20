@@ -87,13 +87,37 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"mood": 2',ai.call_args.args[0])
             self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
             self.assertEqual(ai.await_count,1)
+    async def test_memory_defaults_without_overwriting_user_choice(self):
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        from app.miniapp.models import MemoryConsent
+        from app.miniapp.memory import topic_action, remember_from_voice
+        from app.miniapp import topics
+        a = api.AuthRequest(init_data=self.auth)
+        state = await api.memory_list(a, Response())
+        async with AsyncSessionLocal() as db:
+            uid = (await get_user_by_telegram_id(db, self.uid)).id
+            self.assertIsNone(await db.get(MemoryConsent, uid))
+        self.assertTrue(await remember_from_voice(uid, state["revision"], "name", "Иван"))
+        args = {"topic":"учёба", "summary":"Выбрал предмет", "next_step":""}
+        self.assertTrue((await topic_action(uid, state["revision"], "call", topics.SAVE, args))["saved"])
+        self.assertEqual(len((await api.memory_list(a, Response()))["summaries"]), 1)
+        await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth, enabled=False), Response())
+        self.assertFalse((await self.profile())["memory_enabled"])
+        self.assertFalse(await remember_from_voice(uid, state["revision"], "name", "Иван"))
+        self.assertFalse((await topic_action(uid, state["revision"], "call", topics.SAVE, args))["saved"])
+        self.assertFalse((await api.memory_list(a, Response()))["enabled"])
+
     async def test_memory_isolation_consent_and_revocation(self):
         from app.database.session import AsyncSessionLocal
         from app.users.service import get_user_by_telegram_id
         from app.miniapp.memory import remember_from_voice
         a = api.AuthRequest(init_data=self.auth)
         b = api.AuthRequest(init_data=signed(self.uid+1))
-        self.assertFalse((await api.memory_list(a, Response()))["enabled"])
+        profile = await self.profile()
+        self.assertTrue(profile["memory_enabled"])
+        self.assertTrue(profile["memory_topics"])
+        self.assertTrue((await api.memory_list(a, Response()))["topics"])
         state = await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth, enabled=True), Response())
         revision = state["revision"]
         async with AsyncSessionLocal() as db:

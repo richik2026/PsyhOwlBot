@@ -10,16 +10,16 @@ from app.miniapp import topics
 from app.miniapp.memory_rules import MAX_FACTS, SINGLE, clean_fact
 
 
+async def settings(db, user_id):
+    """Missing preference uses the product default, without recording acceptance."""
+    row = await db.get(MemoryConsent, user_id, populate_existing=True)
+    if row is None:
+        return MemoryConsent(user_id=user_id, enabled=True, topics=True, revision=0)
+    return row
+
+
 async def snapshot(db, user_id):
-    consent = await db.get(MemoryConsent, user_id, populate_existing=True)
-    if consent is None:
-        await lock_user(db, user_id)
-        consent = await db.get(MemoryConsent, user_id, populate_existing=True)
-        if consent is None:
-            consent = MemoryConsent(user_id=user_id, enabled=True, topics=True, revision=1)
-            db.add(consent)
-            await db.flush()
-            await db.commit()
+    consent = await settings(db, user_id)
     if not consent.enabled:
         return {"enabled": False, "revision": consent.revision, "facts": []}
     rows = (await db.scalars(select(MemoryFact).where(MemoryFact.user_id == user_id)
@@ -47,8 +47,8 @@ async def change_consent(db, user_id, enabled, include_topics=False):
 async def edit_fact(db, user_id, fact_id, category=None, fact=None):
     """Manual update/delete invalidates all older voice session write permissions."""
     await lock_user(db, user_id)
-    row = await db.get(MemoryConsent, user_id, populate_existing=True)
-    if not row or not row.enabled:
+    row = await settings(db, user_id)
+    if not row.enabled:
         return False
     entry = await db.scalar(select(MemoryFact).where(MemoryFact.user_id == user_id, MemoryFact.id == fact_id))
     if not entry:
@@ -59,6 +59,7 @@ async def edit_fact(db, user_id, fact_id, category=None, fact=None):
         entry.category = category
         entry.fact = clean_fact(category, fact)
         entry.updated_at = datetime.utcnow()
+    db.add(row)
     row.revision += 1
     await db.flush()
     return True
@@ -67,7 +68,7 @@ async def edit_fact(db, user_id, fact_id, category=None, fact=None):
 async def remember(db, user_id, revision, category, fact):
     fact = clean_fact(category, fact)
     await lock_user(db, user_id)
-    consent = await db.get(MemoryConsent, user_id, populate_existing=True)
+    consent = await settings(db, user_id)
     if not consent or not consent.enabled or consent.revision != revision:
         return False
     rows = (await db.scalars(select(MemoryFact).where(MemoryFact.user_id == user_id)
@@ -105,7 +106,7 @@ async def summaries(db, user_id, limit=topics.LIMIT):
 async def topic_action(user_id, revision, call_id, action, args):
     async with AsyncSessionLocal() as db:
         await lock_user(db, user_id)
-        consent = await db.get(MemoryConsent, user_id)
+        consent = await settings(db, user_id)
         if not consent or not consent.enabled or not consent.topics or consent.revision != revision:
             return {"saved": False}
         if action == topics.FIND:

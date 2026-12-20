@@ -16,7 +16,7 @@ class TopicTests(unittest.TestCase):
         self.assertEqual(len(list(topics.tools())), 2)
 
     def test_recent_and_search(self):
-        rows = [{"topic": "работа", "summary": str(i), "next_step": ""} for i in range(5)]
+        rows = [{"topic": "работа", "summary": str(i), "next_step": ""} for i in range(15)]
         rows.append({"topic":"экзамен", "summary":"Выбрал предмет", "next_step":"Выбрать дату"})
         self.assertNotIn("Выбрать дату", topics.recent_context(rows))
         self.assertEqual(topics.search(rows, "про экзамены"), [rows[-1]])
