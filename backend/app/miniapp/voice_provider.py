@@ -40,7 +40,7 @@ def connection(*, owner, uid, instructions, style):
             f"gpt://{folder}/{model}",
             {"Authorization": "Api-Key " + os.environ["YANDEX_CLOUD_API_KEY"].strip(),
              "x-data-logging-enabled": "false"},
-            {"prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip()}})
+            {"type": "realtime", "prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip(), "variables": {}}})
     model = realtime_model()
     return VoiceConnection(provider, "wss://api.openai.com/v1/realtime", model,
         {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],

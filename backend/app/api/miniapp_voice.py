@@ -4,6 +4,8 @@ import base64
 import json
 import logging
 import math
+import os
+import re
 import time
 import aiohttp
 from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
@@ -21,6 +23,26 @@ from app.miniapp.voice_ledger import claim, reserve, finish
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-voice"])
 log = logging.getLogger(__name__)
 ORIGIN = "https://richik2026.github.io"
+
+
+def startup_error_summary(error):
+    """Only called before microphone audio is forwarded; redact credentials."""
+    if not isinstance(error, dict):
+        return "unstructured error"
+    parts = []
+    for field in ("type", "code", "param", "message"):
+        value = error.get(field)
+        if not isinstance(value, (str, int)):
+            continue
+        value = str(value)
+        for name in ("YANDEX_CLOUD_API_KEY", "OPENAI_API_KEY", "BOT_TOKEN", "DATABASE_URL", "YANDEX_CLOUD_FOLDER_ID", "YANDEX_VOICE_AGENT_ID"):
+            secret = os.getenv(name, "").strip()
+            if secret:
+                value = value.replace(secret, "[redacted]")
+        value = re.sub(r"[A-Za-z0-9_+/=.-]{24,}", "[redacted]", value)
+        value = " ".join(value.split())[:300]
+        parts.append(f"{field}={value}")
+    return "; ".join(parts) or "no error fields"
 
 @router.websocket("/voice")
 async def voice(socket: WebSocket):
@@ -84,9 +106,14 @@ async def voice(socket: WebSocket):
                                 try:
                                     return PCMRateBridge.from_yandex_session(evt.get("session") or {})
                                 except ValueError:
+                                    log.warning("Yandex Realtime session returned unsupported audio format")
                                     raise VoiceProviderError("provider") from None
                             return PCMRateBridge(24000, 24000)
-                        if evt.get("type") == "error": raise VoiceProviderError(provider_category(evt.get("error")))
+                        if evt.get("type") == "error":
+                            error = evt.get("error")
+                            if provider == "yandex":
+                                log.warning("YANDEX SESSION UPDATE ERROR: %s", startup_error_summary(error))
+                            raise VoiceProviderError(provider_category(error))
                 bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
                 stage = "audio"
                 log.info("Voice session initialized: %s input=%s output=%s", provider, bridge.input_rate, bridge.output_rate)
