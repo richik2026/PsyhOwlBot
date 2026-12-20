@@ -1,5 +1,5 @@
 """One authoritative balance for legacy access, purchases, and gift time."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from app.payments.tribute.models import PaidPackage, TributePurchase, VoiceDay
@@ -11,13 +11,6 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 
 def moscow_day(now):
     return now.replace(tzinfo=timezone.utc).astimezone(MOSCOW).date()
-
-def can_upgrade(packages, now):
-    # Only advertise the add-on for 48 hours after the latest one-hour payment.
-    last = max((p.starts_at for p in packages if p.plan=="hour1"), default=None)
-    return bool(last and last <= now < last + timedelta(hours=48)
-                and not any(p.plan=="extra3" and p.starts_at>=last for p in packages))
-
 
 async def packages_for(session, user_id, now=None):
     now = now or datetime.utcnow()

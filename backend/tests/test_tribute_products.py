@@ -73,13 +73,9 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         _,reports,_=audit_products([wrong])
         self.assertIn("NEW",reports["intro"]["checks"][0])
 
-    async def test_switch_and_upgrade_window(self):
-        from app.miniapp.entitlements import can_upgrade
-        now=datetime.utcnow()
-        order=SimpleNamespace(plan="hour1", starts_at=now)
-        self.assertTrue(can_upgrade([order], now))
-        self.assertFalse(can_upgrade([order], now+timedelta(hours=48)))
-        self.assertFalse(can_upgrade([order,SimpleNamespace(plan="extra3",starts_at=now)],now))
+    async def test_switch_to_five_time_packs(self):
+        from app.payments.tribute.catalog import PACKS
+        self.assertEqual(set(PACKS), {"hour1","hour4","hour12","hour24","hour36"})
         products={**CATALOG,"hour1":{"url":"new"}}
         with patch.dict(os.environ,{"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"true"}),patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=products)):
             self.assertEqual(await checkout_urls(False),{"hour1":"new"})
@@ -179,8 +175,8 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await post(order)).json()["status"],"ok")
                         self.assertEqual((await post(order)).json()["status"],"already_processed")
                     data=await profile()
-                    self.assertEqual(data["permanent_seconds"],80*3600)
+                    self.assertEqual(data["permanent_seconds"],77*3600)
                     self.assertIsNone(data["active_until"])
-                    self.assertEqual(data["call_available_seconds"],80*3600+1500)
+                    self.assertEqual(data["call_available_seconds"],77*3600+1500)
                     self.assertEqual((await post(event("digital_product_refunded",203,899000,purchase+203))).json()["status"],"refunded")
-                    self.assertEqual((await profile())["permanent_seconds"],68*3600)
+                    self.assertEqual((await profile())["permanent_seconds"],65*3600)

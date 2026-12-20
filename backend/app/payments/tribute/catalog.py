@@ -32,7 +32,6 @@ PACKS = {
     "hour12": ("Гармония", 12, 8990),
     "hour24": ("Равновесие", 24, 15990),
     "hour36": ("Без границ", 36, 21990),
-    "extra3": ("Доплата до 4 часов", 3, 2300),
 }
 # Public, case-sensitive Tribute codes. The merchant API must still confirm
 # both links, the approved digital product, exact RUB price and Stars.
@@ -44,7 +43,7 @@ PACK_LINKS = {
     "hour36": "OUw",
 }
 for code, (name, hours, rubles) in PACKS.items():
-    PLANS[code] = Plan(code, name, PACK_LINKS.get(code, ""), rubles * 100, 0, 1, hours * 3600)
+    PLANS[code] = Plan(code, name, PACK_LINKS[code], rubles * 100, 0, 1, hours * 3600)
 
 
 def link_code(plan):
@@ -187,7 +186,7 @@ async def checkout_urls(owner=False):
     except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, AttributeError):
         return {}
     # Switch only once a verified replacement is available.
-    if not any(code in products for code in PACKS if code != "extra3"):
+    if not any(code in products for code in PACKS):
         return {code: product["url"] for code,product in products.items()
                 if code not in PACKS and (live or code=="intro")
                 and (code!="premium" or os.getenv("TRIBUTE_PREMIUM_ENABLED")=="true")}

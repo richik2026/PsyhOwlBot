@@ -25,7 +25,6 @@ from app.miniapp.voice_provider import voice_available, selected_provider, provi
 from app.settings.models import Setting
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
-from app.miniapp.entitlements import can_upgrade
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
 DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
@@ -120,8 +119,6 @@ async def profile(payload: CalendarRequest, response: Response):
         day = await day_for(session,user.id,now)
         quota = balances(user,sub,now,packages,day.seconds if day else 0)
         urls = await checkout_urls(owner=uid==MAIN_ADMIN_TELEGRAM_ID)
-        if not can_upgrade(packages, now):
-            urls.pop("extra3", None)
         provider = await get_voice_provider(session)
         memory = await memory_settings(session, user.id)
         return {**quota, "memory_enabled": memory.enabled, "memory_topics": memory.topics, "is_admin": bool(admin), "first_name": user.first_name,
