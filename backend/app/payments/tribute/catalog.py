@@ -34,8 +34,17 @@ PACKS = {
     "hour36": ("Без границ", 36, 21990),
     "extra3": ("Доплата до 4 часов", 3, 2300),
 }
+# Public, case-sensitive Tribute codes. The merchant API must still confirm
+# both links, the approved digital product, exact RUB price and Stars.
+PACK_LINKS = {
+    "hour1": "OUr",
+    "hour4": "OUs",
+    "hour12": "OUu",
+    "hour24": "OUv",
+    "hour36": "OUw",
+}
 for code, (name, hours, rubles) in PACKS.items():
-    PLANS[code] = Plan(code, name, "", rubles * 100, 0, 1, hours * 3600)
+    PLANS[code] = Plan(code, name, PACK_LINKS.get(code, ""), rubles * 100, 0, 1, hours * 3600)
 
 
 def link_code(plan):

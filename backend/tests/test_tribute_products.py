@@ -21,10 +21,30 @@ def raw(plan,index):
         "link":"https://t.me/tribute/app?startapp=p"+plan.link_code,
         "webLink":"https://web.tribute.tg/p/"+plan.link_code,
         "description":"180 часов" if plan.code=="premium" else ""}
-ROWS=[raw(p,i+101) for i,p in enumerate(p for p in PLANS.values() if p.link_code)]
+ROWS=[raw(p,i+101) for i,p in enumerate(PLANS[k] for k in ("intro","plus","premium"))]
 CATALOG=verified_products(ROWS)
 
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_published_time_pack_links(self):
+        expected = [("OUr",1,990), ("OUs",4,3290), ("OUu",12,8990),
+                    ("OUv",24,15990), ("OUw",36,21990)]
+        rows = []
+        for i,(code,hours,price) in enumerate(expected,201):
+            plan = PLANS[f"hour{hours}"]
+            self.assertEqual((plan.link_code,plan.seconds,plan.rub_kopecks),
+                             (code,hours*3600,price*100))
+            rows.append(raw(plan,i))
+        with patch.dict(os.environ, {"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"true"}, clear=True):
+            products = verified_products(ROWS + rows)
+            with patch("app.payments.tribute.catalog.catalog",new=AsyncMock(return_value=products)):
+                self.assertEqual(await checkout_urls(), {
+                    f"hour{hours}":"https://t.me/tribute/app?startapp=p"+code
+                    for code,hours,_ in expected})
+            for row in rows:
+                for change in ({"amount":1},{"status":"pending"},{"starsAmountEnabled":False},
+                               {"link":rows[1 if row==rows[0] else 0]["link"]}):
+                    self.assertFalse(verified_products([dict(row,**change)]))
+
     async def test_exact_links_and_closed_checkout(self):
         self.assertEqual(len(CATALOG),3)
         bad=dict(ROWS[2],description="Доступно 200 часов")
