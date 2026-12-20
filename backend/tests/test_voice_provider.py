@@ -27,13 +27,12 @@ class VoiceProviderTests(unittest.TestCase):
             c = self.config(False)
             self.assertEqual(self.config(True), c)
             self.assertEqual(c.model, "gpt://folder/speech-realtime-deepseek-v4-flash")
-            self.assertEqual(c.session["prompt"], {"id":"agent","variables":{}})
+            self.assertEqual(c.session["prompt"], {"id":"agent"})
             self.assertEqual(c.headers["Authorization"], "Api-Key test")
             self.assertEqual(c.headers["x-data-logging-enabled"], "false")
             self.assertNotIn("instructions", c.session)
-            self.assertNotIn("voice", c.session["audio"]["output"])
-            for direction in ("input", "output"):
-                self.assertEqual(c.session["audio"][direction]["format"]["rate"], 24000)
+            self.assertNotIn("audio", c.session)
+            self.assertEqual(c.session, {"prompt":{"id":"agent"}})
 
     def test_missing_agent_fails_closed(self):
         with patch.dict(os.environ, {"VOICE_OWNER_PROVIDER":"yandex", "OPENAI_API_KEY":"test"}, clear=True):

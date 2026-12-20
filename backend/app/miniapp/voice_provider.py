@@ -17,7 +17,7 @@ class VoiceConnection:
 
 def selected_provider(*, owner):
     # Preserve the already configured Timeweb variable; it now applies globally.
-    return "yandex" if os.getenv("VOICE_OWNER_PROVIDER") == "yandex" else "openai"
+    return "yandex" if os.getenv("VOICE_OWNER_PROVIDER", "").strip().lower() == "yandex" else "openai"
 
 def voice_available(*, owner):
     if selected_provider(owner=owner) == "yandex":
@@ -33,18 +33,14 @@ def connection(*, owner, uid, instructions, style):
         folder = os.environ["YANDEX_CLOUD_FOLDER_ID"].strip()
         model = os.getenv("YANDEX_REALTIME_MODEL", "").strip() or YANDEX_MODEL
         # The saved agent supplies its own prompt, voice and turn settings.
-        # Only match the Mini App's existing PCM sample rate.
+        # Use the saved agent exactly as in the official generated example.
+        # The audio bridge adapts the sample rate separately.
         return VoiceConnection(provider,
             "wss://ai.api.cloud.yandex.net/v1/realtime/openai",
             f"gpt://{folder}/{model}",
             {"Authorization": "Api-Key " + os.environ["YANDEX_CLOUD_API_KEY"].strip(),
              "x-data-logging-enabled": "false"},
-            {"type": "realtime",
-             "prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip(), "variables": {}},
-             "audio": {
-                 "input": {"format": {"type": "audio/pcm", "rate": 24000}},
-                 "output": {"format": {"type": "audio/pcm", "rate": 24000}},
-             }})
+            {"prompt": {"id": os.environ["YANDEX_VOICE_AGENT_ID"].strip()}})
     model = realtime_model()
     return VoiceConnection(provider, "wss://api.openai.com/v1/realtime", model,
         {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],

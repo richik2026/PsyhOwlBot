@@ -11,6 +11,7 @@ from app.api.miniapp_admin import router
 from app.api.miniapp_user import router as user_router
 from app.api.miniapp_voice import router as voice_router
 from app.api.tribute import router as tribute_router
+from app.miniapp.voice_provider import selected_provider, voice_available
 
 app = FastAPI(title="Sovenok Admin API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -42,4 +43,5 @@ async def health():
 
 @app.get("/miniapp/version")
 def miniapp_version():
-    return {"version": "1.0"}
+    return {"version": "1.1-yandex-bridge", "voice_provider": selected_provider(owner=False),
+            "voice_available": voice_available(owner=False)}

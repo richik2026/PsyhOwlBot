@@ -1,7 +1,7 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 
-MINIAPP_URL = "https://richik2026.github.io/PsyhOwlBot/?v=10"
+MINIAPP_URL = "https://richik2026.github.io/PsyhOwlBot/?v=13"
 
 SUBSCRIPTION_URL = TRIBUTE_URL
 

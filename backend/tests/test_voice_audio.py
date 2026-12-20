@@ -41,3 +41,24 @@ class BudgetAudioTests(unittest.IsolatedAsyncioTestCase):
         ready.set()
         await asyncio.wait_for(task, 1)
         send.assert_awaited_once_with(b'chunk')
+
+
+class PCMBridgeTests(unittest.TestCase):
+    def test_native_agent_rates_and_streaming(self):
+        from app.miniapp.voice_audio import PCMRateBridge
+        bridge = PCMRateBridge.from_yandex_session({})
+        self.assertEqual((bridge.input_rate, bridge.output_rate), (44100, 44100))
+        frames = [bridge.upstream(bytes(960)) for _ in range(10)]
+        self.assertLessEqual(abs(sum(map(len, frames))-17640), 4)
+        out = [bridge.downstream(bytes(1764)) for _ in range(10)]
+        self.assertLessEqual(abs(sum(map(len, out))-9600), 4)
+
+    def test_negotiated_rate(self):
+        from app.miniapp.voice_audio import PCMRateBridge
+        bridge = PCMRateBridge.from_yandex_session({"audio": {
+            "input": {"format": {"type":"audio/pcm","rate":16000}},
+            "output": {"format": {"type":"audio/pcm","rate":24000}}}})
+        self.assertEqual(bridge.input_rate, 16000)
+        self.assertEqual(bridge.downstream(b"\x00\x00"), b"\x00\x00")
+        with self.assertRaises(ValueError):
+            PCMRateBridge.from_yandex_session({"audio":{"input":{"format":{"type":"audio/opus"}}}})

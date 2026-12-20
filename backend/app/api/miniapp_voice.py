@@ -12,7 +12,7 @@ from app.api.miniapp_user import get_style
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import VoiceProviderError, provider_category, OWNER_ERRORS
 from app.miniapp.voice_provider import connection, selected_provider, voice_available, owner_error
-from app.miniapp.voice_audio import forward_budgeted_audio
+from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
@@ -34,6 +34,7 @@ async def voice(socket: WebSocket):
     block_start = 0.0
     reason = "ended"
     provider = "openai"
+    stage = "authentication"
     ready = asyncio.Event()
     started = time.monotonic()
     send_lock = asyncio.Lock()
@@ -62,11 +63,15 @@ async def voice(socket: WebSocket):
             user_id = user.id
             style = await get_style(db)
             await db.commit()
+        stage = "claim"
         call_id = await claim(user_id)
         config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style)
+        stage = "provider_connect"
+        log.info("Voice connecting: %s", provider)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_connect=12)) as client:
             async with client.ws_connect(config.url,
                 params={"model":config.model}, headers=config.headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
+                stage = "session_update"
                 await upstream.send_json({"type":"session.update","session":config.session})
                 async def wait_initialized():
                     while True:
@@ -76,14 +81,15 @@ async def voice(socket: WebSocket):
                         evt = json.loads(msg.data)
                         if evt.get("type") == "session.updated":
                             if provider == "yandex":
-                                audio = (evt.get("session") or {}).get("audio") or {}
-                                for direction in ("input", "output"):
-                                    fmt = (audio.get(direction) or {}).get("format") or {}
-                                    if fmt.get("rate") != 24000 or fmt.get("type") != "audio/pcm":
-                                        raise VoiceProviderError("provider")
-                            return
+                                try:
+                                    return PCMRateBridge.from_yandex_session(evt.get("session") or {})
+                                except ValueError:
+                                    raise VoiceProviderError("provider") from None
+                            return PCMRateBridge(24000, 24000)
                         if evt.get("type") == "error": raise VoiceProviderError(provider_category(evt.get("error")))
-                await asyncio.wait_for(wait_initialized(), timeout=15)
+                bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
+                stage = "audio"
+                log.info("Voice session initialized: %s input=%s output=%s", provider, bridge.input_rate, bridge.output_rate)
 
                 async def meter():
                     nonlocal free, paid, generation, block_start, reason, started
@@ -124,7 +130,7 @@ async def voice(socket: WebSocket):
                             reason = "error"
                             return
                         await forward_budgeted_audio(ready, upstream.send_json, {
-                            "type":"input_audio_buffer.append","audio":base64.b64encode(audio).decode()
+                            "type":"input_audio_buffer.append","audio":base64.b64encode(bridge.upstream(audio)).decode()
                         })
 
                 async def receive():
@@ -145,9 +151,10 @@ async def voice(socket: WebSocket):
                             playing = True
                         if kind == "response.output_audio.delta" and (provider != "yandex" or playing):
                             await forward_budgeted_audio(ready, socket.send_bytes,
-                                base64.b64decode(evt["delta"], validate=True), send_lock)
+                                bridge.downstream(base64.b64decode(evt["delta"], validate=True)), send_lock)
                         elif kind == "input_audio_buffer.speech_started":
                             playing = False
+                            bridge.down_state = None
                             await forward_budgeted_audio(ready, socket.send_json,
                                 {"type":"interrupt"}, send_lock)
                         elif kind == "response.output_audio.done" and (provider != "yandex" or playing):
@@ -169,7 +176,7 @@ async def voice(socket: WebSocket):
         except Exception: pass
     except (VoiceProviderError, aiohttp.WSServerHandshakeError) as exc:
         category = exc.category if isinstance(exc, VoiceProviderError) else provider_category(status=exc.status)
-        log.warning("Voice provider unavailable (%s): %s", provider, category)
+        log.warning("Voice provider unavailable (%s stage=%s): %s", provider, stage, category)
         reason = "error"
         message = owner_error(provider, category, OWNER_ERRORS) if uid == MAIN_ADMIN_TELEGRAM_ID else "Голосовое общение временно недоступно. Попробуй чуть позже."
         try: await control({"type":"error","message":message,"reason":reason})
@@ -177,8 +184,12 @@ async def voice(socket: WebSocket):
     except (WebSocketDisconnect, asyncio.CancelledError):
         reason = "ended"
     except Exception as exc:
-        log.warning("Voice session failed: %s", type(exc).__name__)
+        log.warning("Voice session failed (%s stage=%s): %s", provider, stage, type(exc).__name__)
         reason = "error"
+        message = (f"Не удалось подключиться: {provider}, этап {stage} ({type(exc).__name__})."
+                   if uid == MAIN_ADMIN_TELEGRAM_ID else "Не удалось подключиться к Совёнку. Попробуй ещё раз.")
+        try: await control({"type":"error","message":message,"reason":reason})
+        except Exception: pass
     finally:
         if call_id:
             try:
