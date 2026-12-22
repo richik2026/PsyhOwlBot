@@ -92,11 +92,28 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             api,"ask_ai",new=AsyncMock(return_value="Привет")) as ai:
             for auth,name,other in [(self.auth,"Алина","Лев"),(signed(self.uid+1),"Лев","Алина")]:
                 await api.preferences(api.PrefRequest(init_data=auth,name=name,traits="private-trait"),Response())
-                await api.chat(api.TextRequest(init_data=auth,text="Привет"),Response())
+                await api.chat(api.TextRequest(init_data=auth,text="Привет, я сегодня устал"),Response())
                 instructions = ai.await_args.args[1]
                 self.assertIn(name,instructions)
                 self.assertNotIn(other,instructions)
                 self.assertNotIn("private-trait",instructions)
+
+    async def test_yandex_chat_and_followup(self):
+        env={"YANDEX_CLOUD_API_KEY":"synthetic","YANDEX_CLOUD_FOLDER_ID":"folder",
+             "OPENAI_CHAT_ENABLED":"false","OPENAI_API_KEY":""}
+        with patch.dict(os.environ, env), patch.object(api,"ask_ai",new=AsyncMock(return_value="Что произошло?")) as ai:
+            await api.preferences(api.PrefRequest(init_data=self.auth,name="Анна"),Response())
+            self.assertTrue((await self.profile())["chat_available"])
+            hello=await api.chat(api.TextRequest(init_data=self.auth,text="Привет, Криш!"),Response())
+            self.assertEqual(hello,{"text":"Привет, Анна!"})
+            ai.assert_not_awaited()
+            turns=[{"who":"me","text":"Привет, Криш!"},{"who":"owl","text":hello["text"]}]
+            await api.chat(api.TextRequest(init_data=self.auth,text="У меня тяжёлый день",history=turns),Response())
+            self.assertEqual(ai.await_args.kwargs["provider"],"yandex")
+            self.assertIn(api.INSTRUCTIONS,ai.await_args.args[1])
+            self.assertEqual(ai.await_args.kwargs["history"],[
+                {"role":"user","content":"Привет, Криш!"},{"role":"assistant","content":"Привет, Анна!"}])
+            self.assertNotIn("У меня тяжёлый день",str((await self.profile())["preferences"]))
 
     async def test_memory_defaults_without_overwriting_user_choice(self):
         from app.database.session import AsyncSessionLocal

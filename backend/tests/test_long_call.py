@@ -59,6 +59,7 @@ async def simulate():
             assert "tools" not in sent["session"]
             event={"type":"session.updated"}
         else:
+            assert api.INSTRUCTIONS in sent["item"]["content"][0]["text"]
             assert "Алина" in sent["item"]["content"][0]["text"]
             event={"type":"conversation.item.created","item":{"id":sent["item"]["id"]}}
         return SimpleNamespace(type=api.aiohttp.WSMsgType.TEXT,data=json.dumps(event))

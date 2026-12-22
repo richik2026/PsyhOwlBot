@@ -105,7 +105,9 @@ async def voice(socket: WebSocket):
             nonlocal stage, free, paid, generation, block_start, reason, started, elapsed, remaining
             config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
             session_config = config.session.copy()
-            context = address
+            # Saved agents receive the same behavioral rules as chat without
+            # changing their voice, turn detection or prompt ID.
+            context = (INSTRUCTIONS + "\n" if provider == "yandex" else "") + address
             if memory["enabled"]:
                 context += "\n" + memory_context(memory["facts"])
                 session_config["tools"] = [memory_tool()]
