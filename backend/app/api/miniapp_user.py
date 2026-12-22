@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.api.miniapp_admin import AuthRequest, find_admin
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.database.session import AsyncSessionLocal
+from app.miniapp.entitlements import admin_access
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
 from app.miniapp.ai import ask_ai, INSTRUCTIONS, address_context, chat_provider, display_name, greeting
@@ -128,7 +129,7 @@ async def profile(payload: CalendarRequest, response: Response):
         now = datetime.utcnow()
         packages = await packages_for(session,user.id,now)
         day = await day_for(session,user.id,now)
-        quota = balances(user,sub,now,packages,day.seconds if day else 0)
+        quota = balances(user,sub,now,packages,day.seconds if day else 0,is_admin=bool(admin))
         urls = await checkout_urls(owner=uid==MAIN_ADMIN_TELEGRAM_ID)
         provider = await get_voice_provider(session)
         memory = await memory_settings(session, user.id)
@@ -210,7 +211,7 @@ async def chat(payload: TextRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         sub = await subscription_for(session, user.id)
-        if not balances(user, sub, packages=await packages_for(session,user.id))["remaining_seconds"]:
+        if not balances(user, sub, packages=await packages_for(session,user.id), is_admin=await admin_access(session,user))["remaining_seconds"]:
             raise HTTPException(402, "Минуты общения закончились")
         provider = chat_provider()
         if not provider:

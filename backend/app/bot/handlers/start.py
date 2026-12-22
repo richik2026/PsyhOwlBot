@@ -84,7 +84,7 @@ async def start_handler(message: Message, session: AsyncSession):
         from types import SimpleNamespace
         summary = SimpleNamespace(total_seconds=quota["paid_total_seconds"],
             used_seconds=quota["paid_used_seconds"],active_until=datetime.fromisoformat(quota["active_until"].removesuffix("Z")) if quota["active_until"] else None)
-        caption = subscriber_caption(summary,user.welcome_seconds,quota["plan_name"] or "Совёнок",
+        caption = subscriber_caption(summary,user.welcome_seconds + quota["gift_seconds"],quota["plan_name"] or "Совёнок",
             quota["daily_remaining_seconds"],quota["future_paid_seconds"])
     else:
         caption=NEW_USER_WELCOME

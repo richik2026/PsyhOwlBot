@@ -98,3 +98,80 @@ class AdminReferralTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as ctx:
                 await users(uid+3)
             self.assertEqual(ctx.exception.status_code,403)
+
+
+@unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
+class MinuteGrantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_owner_grants_and_admin_wallet(self):
+        from fastapi import Response, HTTPException
+        from app.api import miniapp_admin as api, miniapp_user as ui
+        from app.database.engine import engine
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        from app.admins.service import MAIN_ADMIN_TELEGRAM_ID, deactivate_admin
+        from app.miniapp.voice_ledger import claim, reserve, finish
+        from test_miniapp_production import signed, TOKEN
+        self.addAsyncCleanup(engine.dispose)
+        uid=50000000000+uuid4().int%1000000000
+        owner=signed(MAIN_ADMIN_TELEGRAM_ID)
+        with patch.dict(os.environ, {"BOT_TOKEN":TOKEN}):
+            async def profile():
+                return await ui.profile(ui.CalendarRequest(init_data=signed(uid),timezone="UTC"),Response())
+            async def grant(plan, key, actor=owner):
+                return await api.grant_minutes(api.GrantRequest(init_data=actor,telegram_id=str(uid),
+                    plan=plan,request_id=key),Response())
+            self.assertEqual((await profile())["remaining_seconds"],600)
+            async with AsyncSessionLocal() as db:
+                u=await get_user_by_telegram_id(db,uid)
+                user_id=u.id
+                u.welcome_seconds=0
+                await db.commit()
+            for plan,actor,code in [("hour1",signed(uid),403),("plus",owner,422)]:
+                with self.assertRaises(HTTPException) as exc:
+                    await grant(plan,uuid4(),actor)
+                self.assertEqual(exc.exception.status_code,code)
+            for hours in (1,4,12,24,36):
+                key=uuid4()
+                result=await grant("hour"+str(hours),key)
+                self.assertEqual(result["seconds"],hours*3600)
+                self.assertTrue((await grant("hour"+str(hours),key))["already_granted"])
+            with self.assertRaises(HTTPException) as exc:
+                await grant("hour1",key)
+            self.assertEqual(exc.exception.status_code,409)
+            call=await claim(user_id)
+            free,paid,source,_=await reserve(user_id,call)
+            self.assertEqual((free,paid,source[0]),(0,10,"gift"))
+            await finish(user_id,call,0,4,source)
+            personal=77*3600-6
+            self.assertEqual((await profile())["remaining_seconds"],personal)
+            add=api.AddRequest(init_data=owner,telegram_id=str(uid))
+            await api.add_admin(add,Response())
+            with self.assertRaises(HTTPException) as exc:
+                await grant("hour1",uuid4(),signed(uid))
+            self.assertEqual(exc.exception.status_code,403)
+            cap=222222*60
+            self.assertEqual((await profile())["remaining_seconds"],cap)
+            call=await claim(user_id)
+            free,paid,source,_=await reserve(user_id,call)
+            self.assertEqual((free,paid,source[0]),(0,10,"admin"))
+            await finish(user_id,call,0,3,source)
+            stats=await api.users(api.StatsRequest(init_data=owner,q=str(uid)),Response())
+            self.assertTrue(stats["can_manage"])
+            row=next(r for r in stats["users"] if r["telegram_id"]==str(uid))
+            self.assertTrue(row["is_admin"])
+            self.assertEqual(row["remaining_seconds"],cap-7)
+            self.assertEqual(row["gift_seconds"],personal)
+            self.assertFalse(row["payments"])
+            async with AsyncSessionLocal() as db:
+                await deactivate_admin(db,actor_telegram_id=MAIN_ADMIN_TELEGRAM_ID,target_telegram_id=uid)
+                await db.commit()
+            self.assertEqual((await profile())["remaining_seconds"],personal)
+            await api.add_admin(add,Response())
+            self.assertEqual((await profile())["remaining_seconds"],cap-7)
+            async with AsyncSessionLocal() as db:
+                u=await get_user_by_telegram_id(db,uid)
+                u.admin_used_seconds=cap
+                await db.commit()
+            with self.assertRaises(HTTPException) as exc:
+                await claim(user_id)
+            self.assertEqual(exc.exception.status_code,402)

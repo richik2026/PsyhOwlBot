@@ -10,7 +10,7 @@ from app.subscriptions.models import Subscription
 from app.sales.models import Sale
 from app.miniapp.models import VoiceCall
 from app.miniapp.voice_profile import realtime_model
-from app.miniapp.entitlements import balances
+from app.miniapp.entitlements import balances, active_admin_ids
 from app.payments.tribute.models import PaidPackage, TributePurchase
 
 
@@ -83,9 +83,10 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
             .where(PaidPackage.user_id.in_(ids),(PaidPackage.ends_at.is_(None) | (PaidPackage.ends_at>now)),TributePurchase.refunded_at.is_(None)))).all()
         for package in packages:
             package_map[package.user_id].append(package)
+    admins = await active_admin_ids(session, [row[0].telegram_id for row in rows])
     users = []
     for user, sub, admin_tg, admin_name, admin_tag in rows:
-        quota=balances(user,sub,now,package_map[user.id])
+        quota=balances(user,sub,now,package_map[user.id],is_admin=user.telegram_id in admins)
         active=quota["has_subscription"]
         total_paid=quota["paid_total_seconds"]
         used_paid=quota["paid_used_seconds"]
@@ -99,10 +100,12 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
         users.append({'telegram_id':str(user.telegram_id), 'name':user.first_name, 'username':user.username,
             'registered_at':user.created_at.isoformat()+'Z', 'active':active, 'paid_total_seconds':total_paid,
             'paid_used_seconds':used_paid, 'paid_remaining_seconds':left, 'welcome_seconds':free,
-            'remaining_seconds':left+free, 'spoken_seconds':spent,
+            'is_admin':user.telegram_id in admins, 'admin_limit_seconds':quota['admin_limit_seconds'],
+            'gift_seconds':quota['gift_seconds'], 'personal_seconds':quota['personal_seconds'],
+            'remaining_seconds':quota['remaining_seconds'], 'spoken_seconds':spent,
             'active_until':quota['active_until'], 'plan_name':quota['plan_name'], 'future_paid_seconds':quota['future_paid_seconds'],
             'paid_spent_recorded_seconds':int(lifetime_usage.get(user.id,0))+(max(0,sub.used_seconds) if sub else 0),
             'referrer':{'telegram_id':str(admin_tg), 'name':admin_name, 'username':admin_tag} if admin_tg is not None else None,
             **financial_summary(spent, revenues[user.id], rate, fee)})
-    return {'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
+    return {'can_manage':owner, 'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
             'estimated_rub_per_minute':money(rate),'estimated_fee_percent':money(fee)}

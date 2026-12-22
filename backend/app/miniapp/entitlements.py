@@ -5,6 +5,22 @@ from sqlalchemy import select
 from app.payments.tribute.models import PaidPackage, TributePurchase, VoiceDay
 from app.payments.tribute.catalog import PLANS
 from app.users.models import WELCOME_SECONDS
+from app.admins.models import Admin
+from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
+
+ADMIN_SECONDS = 222_222 * 60
+
+
+async def active_admin_ids(session, telegram_ids):
+    result = await session.scalars(select(Admin.telegram_id).where(
+        Admin.telegram_id.in_(telegram_ids), Admin.is_active.is_(True),
+        Admin.role.in_(("ADMIN", "SUPER_ADMIN"))))
+    return set(result) | {MAIN_ADMIN_TELEGRAM_ID}
+
+
+async def admin_access(session, user):
+    return user.telegram_id in await active_admin_ids(session, [user.telegram_id])
+
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -24,7 +40,7 @@ async def packages_for(session, user_id, now=None):
 async def day_for(session,user_id,now=None):
     return await session.get(VoiceDay,(user_id,moscow_day(now or datetime.utcnow())))
 
-def balances(user, subscription, now=None, packages=(), day_used=0):
+def balances(user, subscription, now=None, packages=(), day_used=0, *, is_admin=False):
     now = now or datetime.utcnow()
     legacy = bool(subscription and subscription.active_until>now)
     active_packages = [p for p in packages if p.starts_at<=now and (p.ends_at is None or now<p.ends_at)]
@@ -37,11 +53,15 @@ def balances(user, subscription, now=None, packages=(), day_used=0):
     end_dates = ([subscription.active_until] if legacy else [])+[p.ends_at for p in packages if p.ends_at]
     plan_codes = set(p.plan for p in active_packages if p.ends_at or p.used_seconds<p.total_seconds) | ({"plus"} if legacy else set())
     permanent = sum(max(0,p.total_seconds-p.used_seconds) for p in active_packages if p.ends_at is None)
-    remain=paid+free
+    gift = max(0, getattr(user, "gift_seconds", 0) or 0)
+    personal = paid + free + gift
+    remain = max(0, ADMIN_SECONDS - (user.admin_used_seconds or 0)) if is_admin else personal
     plan_name = " + ".join(PLANS[k].name for k in PLANS if k in plan_codes)
     return {"has_subscription":bool(plan_codes or future),"remaining_seconds":remain,
         "welcome_seconds":free,"paid_seconds":paid,"paid_total_seconds":total_paid,"paid_used_seconds":used_paid,
-        "total_seconds":total_paid+max(free,WELCOME_SECONDS),
+        "total_seconds":ADMIN_SECONDS if is_admin else total_paid+max(free,WELCOME_SECONDS)+gift,
+        "gift_seconds":gift,"personal_seconds":personal,
+        "admin_limit_seconds":ADMIN_SECONDS if is_admin else None,
         "permanent_seconds":permanent,
         "active_until":max(end_dates).isoformat()+"Z" if end_dates and not permanent else None,
         "call_available_seconds":remain,

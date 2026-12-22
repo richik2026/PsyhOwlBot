@@ -1,4 +1,5 @@
 """Server-authorized Telegram Mini App administration."""
+from uuid import UUID
 import hashlib
 import hmac
 import json
@@ -8,6 +9,7 @@ from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import aliased
 
@@ -15,10 +17,10 @@ from app.admins.models import Admin
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID, appoint_admin, ensure_main_admin, get_admin_by_telegram_id
 from app.database.session import AsyncSessionLocal
 from app.sales.models import Sale
-from app.users.models import User
+from app.users.models import User, MinuteGrant
 from app.admins.user_stats import user_statistics
 from app.referrals.service import get_or_create_admin_referral, build_referral_url
-from app.payments.tribute.catalog import merchant_status
+from app.payments.tribute.catalog import merchant_status, PACKS, PLANS
 
 router = APIRouter(prefix="/miniapp/admin", tags=["miniapp-admin"])
 MAX_TELEGRAM_ID = (1 << 52) - 1
@@ -172,3 +174,39 @@ async def users(payload: StatsRequest, response: Response):
             raise HTTPException(403, "Недостаточно прав")
         return await user_statistics(session, admin, owner=telegram_id == MAIN_ADMIN_TELEGRAM_ID,
                                      q=payload.q, offset=payload.offset, limit=payload.limit)
+
+
+class GrantRequest(AddRequest):
+    request_id: UUID
+    plan: str = Field(max_length=20)
+
+
+@router.post("/grant")
+async def grant_minutes(payload: GrantRequest, response: Response):
+    actor = actor_id(payload, response)
+    if actor != MAIN_ADMIN_TELEGRAM_ID:
+        raise HTTPException(403, "Выдавать минуты может только владелец")
+    if not payload.telegram_id.isascii() or not payload.telegram_id.isdecimal():
+        raise HTTPException(422, "Некорректный User ID")
+    target = int(payload.telegram_id)
+    if not 1 <= target <= MAX_TELEGRAM_ID or payload.plan not in PACKS:
+        raise HTTPException(422, "Проверь пользователя и пакет")
+    seconds = PLANS[payload.plan].seconds
+    key = str(payload.request_id)
+    async with AsyncSessionLocal() as session:
+        user = await session.scalar(select(User).where(User.telegram_id == target).with_for_update())
+        if not user:
+            raise HTTPException(404, "Пользователь не найден")
+        stmt = insert(MinuteGrant).values(request_id=key, user_id=user.id,
+            actor_telegram_id=actor, plan=payload.plan, seconds=seconds)
+        created = await session.scalar(stmt.on_conflict_do_nothing(
+            index_elements=[MinuteGrant.request_id]).returning(MinuteGrant.request_id))
+        if created:
+            user.gift_seconds += seconds
+        else:
+            prior = await session.get(MinuteGrant, key)
+            if not prior or prior.user_id != user.id or prior.plan != payload.plan:
+                raise HTTPException(409, "Этот запрос уже использован")
+            seconds = prior.seconds
+        await session.commit()
+        return {"ok":True, "seconds":seconds, "already_granted":not created}

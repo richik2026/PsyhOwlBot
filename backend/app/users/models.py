@@ -19,5 +19,18 @@ class User(Base):
         ForeignKey("admins.id", ondelete="SET NULL"), nullable=True, index=True
     )
     welcome_seconds: Mapped[int] = mapped_column(Integer, default=WELCOME_SECONDS, server_default=str(WELCOME_SECONDS), nullable=False)
+    gift_seconds: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    admin_used_seconds: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
+
+
+class MinuteGrant(Base):
+    __tablename__ = "minute_grants"
+
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    actor_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    plan: Mapped[str] = mapped_column(String(20), nullable=False)
+    seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
