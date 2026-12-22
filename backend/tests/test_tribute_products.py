@@ -129,7 +129,7 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                 p=await profile()
                 self.assertEqual(p["paid_seconds"],216000)
                 self.assertEqual(p["future_paid_seconds"],432000)
-                self.assertEqual(p["call_available_seconds"],216300)
+                self.assertEqual(p["call_available_seconds"],216600)
                 async with AsyncSessionLocal() as db:
                     u=await get_user_by_telegram_id(db,uid)
                     user_id=u.id

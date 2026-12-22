@@ -4,8 +4,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from app.payments.tribute.models import PaidPackage, TributePurchase, VoiceDay
 from app.payments.tribute.catalog import PLANS
+from app.users.models import WELCOME_SECONDS
 
-WELCOME_SECONDS = 300
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 

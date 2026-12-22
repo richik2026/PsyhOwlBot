@@ -67,9 +67,22 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.payload=api.CalendarRequest(init_data=self.auth,timezone="UTC")
     async def profile(self):
         return await api.profile(self.payload, Response())
+    async def test_welcome_once_per_telegram_account(self):
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        profile = await self.profile()
+        self.assertEqual(profile["call_available_seconds"], 600)
+        self.assertEqual(profile["total_seconds"], 600)
+        for seconds in (1500, 300, 47, 0):
+            async with AsyncSessionLocal() as db:
+                user = await get_user_by_telegram_id(db, self.uid)
+                user.welcome_seconds = seconds
+                await db.commit()
+            self.assertEqual((await self.profile())["welcome_seconds"], seconds)
+
     async def test_real_account_mood_and_admin(self):
         a=await self.profile()
-        self.assertEqual(a["welcome_seconds"],300)
+        self.assertEqual(a["welcome_seconds"],600)
         self.assertEqual(a["moods"],[])
         self.assertFalse(a["is_admin"])
         self.assertEqual(a["since"],a["today"])
@@ -216,7 +229,7 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 a=await self.profile()
             self.assertTrue(a["has_subscription"])
             self.assertEqual(a["paid_seconds"],216000)
-            self.assertEqual(a["welcome_seconds"],300)
+            self.assertEqual(a["welcome_seconds"],600)
             self.assertTrue(a["checkout_url"].endswith("s12Ac"))
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1", "Requires isolated migrated PostgreSQL")
