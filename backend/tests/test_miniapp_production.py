@@ -132,6 +132,10 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 await send()
             self.assertEqual(e.exception.status_code,402)
             self.assertEqual(ai.await_count,4)
+            urgent=await api.chat(api.TextRequest(init_data=self.auth,text="Лучше бы не проснуться"),Response())
+            self.assertTrue(urgent["safety"])
+            self.assertIn("экстренную",urgent["text"])
+            self.assertEqual(ai.await_count,4)
             self.assertEqual((await self.profile())["remaining_seconds"],600)
             for _ in range(4):
                 self.assertIsNone((await send(signed(MAIN_ADMIN_TELEGRAM_ID)))["chat_remaining"])

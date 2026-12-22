@@ -14,7 +14,11 @@ def test_twelve_hours_one_call():
     asyncio.run(simulate())
 
 
-async def simulate():
+def test_safety_event_survives_rollover():
+    asyncio.run(simulate(crisis=True))
+
+
+async def simulate(crisis=False):
     now = 100
     left = 43200
     segments = 0
@@ -39,6 +43,11 @@ async def simulate():
         nonlocal segments
         segments += 1
         if segments == 1:
+            if crisis:
+                for _ in range(2):
+                    yield SimpleNamespace(type=api.aiohttp.WSMsgType.TEXT,data=json.dumps({
+                        "type":"conversation.item.input_audio_transcription.completed",
+                        "transcript":"Лучше бы не проснуться"}))
             await boundary.wait()
         else:
             await asyncio.Future()
@@ -60,6 +69,8 @@ async def simulate():
             event={"type":"session.updated"}
         else:
             assert api.INSTRUCTIONS in sent["item"]["content"][0]["text"]
+            if crisis and segments:
+                assert api.safety.FOCUS in sent["item"]["content"][0]["text"]
             assert "Алина" in sent["item"]["content"][0]["text"]
             event={"type":"conversation.item.created","item":{"id":sent["item"]["id"]}}
         return SimpleNamespace(type=api.aiohttp.WSMsgType.TEXT,data=json.dumps(event))
@@ -79,6 +90,9 @@ async def simulate():
         stack.enter_context(patch.object(api.aiohttp,"ClientSession",return_value=MagicMock(__aenter__=AsyncMock(return_value=client))))
         await asyncio.wait_for(api.voice(socket),10)
     messages=[m.args[0] for m in socket.send_json.await_args_list]
+    if crisis:
+        assert messages.count({"type":"safety"}) == 1
+        assert "не проснуться" not in str(messages)
     assert messages[-1]=={"type":"ended","reason":"exhausted"},messages[-2:]
     assert segments==2 and left==0 and now==43300
     assert messages[-2]["seconds"]==43190

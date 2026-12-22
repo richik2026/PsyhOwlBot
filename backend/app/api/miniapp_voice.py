@@ -19,7 +19,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
 from app.miniapp.memory import snapshot, remember_from_voice, summaries, topic_action
-from app.miniapp import topics
+from app.miniapp import topics, safety
 from app.miniapp.memory_rules import memory_context, memory_tool, parse_tool_call, tool_output
 from app.miniapp.voice_ledger import claim, reserve, finish
 
@@ -98,17 +98,20 @@ async def voice(socket: WebSocket):
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
+        safety_mode = False
         elapsed = 0
         remaining = 0
 
         async def run_segment():
-            nonlocal stage, free, paid, generation, block_start, reason, started, elapsed, remaining
+            nonlocal safety_mode, stage, free, paid, generation, block_start, reason, started, elapsed, remaining
             config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
             session_config = config.session.copy()
             # Saved agents receive the same behavioral rules as chat without
             # changing their voice, turn detection or prompt ID.
             context = (INSTRUCTIONS + "\n" if provider == "yandex" else "") + address
-            if memory["enabled"]:
+            if safety_mode:
+                context += "\n" + safety.FOCUS
+            elif memory["enabled"]:
                 context += "\n" + memory_context(memory["facts"])
                 session_config["tools"] = [memory_tool()]
                 if memory.get("topics"):
@@ -216,7 +219,7 @@ async def voice(socket: WebSocket):
                 voice_call_id = call_id
 
                 async def receive():
-                    nonlocal reason
+                    nonlocal reason, safety_mode
                     playing = False
                     response_id = None
                     qwen_responding = False
@@ -228,6 +231,12 @@ async def voice(socket: WebSocket):
                         if msg.type != aiohttp.WSMsgType.TEXT: break
                         evt = json.loads(msg.data)
                         kind = evt.get("type")
+                        if not safety_mode and safety.voice_signal(evt):
+                            safety_mode = True
+                            await forward_budgeted_audio(ready, socket.send_json,
+                                {"type": "safety"}, send_lock)
+                            await forward_budgeted_audio(ready, upstream.send_json, safety.reminder())
+                            continue
                         if kind == "error":
                             error = evt.get("error") or {}
                             # Cancel can race the provider finishing a turn.
@@ -271,7 +280,7 @@ async def voice(socket: WebSocket):
                                     for call_id, fact in calls.items():
                                         seen_calls.add(call_id)
                                         result = {"saved": False}
-                                        if fact:
+                                        if fact and not safety_mode:
                                             try:
                                                 if fact[0] in (topics.SAVE, topics.FIND):
                                                     result = await asyncio.wait_for(topic_action(
