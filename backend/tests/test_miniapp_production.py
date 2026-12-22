@@ -87,6 +87,17 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"mood": 2',ai.call_args.args[0])
             self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
             self.assertEqual(ai.await_count,1)
+    async def test_chat_uses_only_current_profile_name(self):
+        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Привет")) as ai:
+            for auth,name,other in [(self.auth,"Алина","Лев"),(signed(self.uid+1),"Лев","Алина")]:
+                await api.preferences(api.PrefRequest(init_data=auth,name=name,traits="private-trait"),Response())
+                await api.chat(api.TextRequest(init_data=auth,text="Привет"),Response())
+                instructions = ai.await_args.args[1]
+                self.assertIn(name,instructions)
+                self.assertNotIn(other,instructions)
+                self.assertNotIn("private-trait",instructions)
+
     async def test_memory_defaults_without_overwriting_user_choice(self):
         from app.database.session import AsyncSessionLocal
         from app.users.service import get_user_by_telegram_id

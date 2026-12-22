@@ -1,5 +1,6 @@
 """Simulate twelve hours and a Yandex socket rollover without recording audio."""
 import asyncio
+import json
 import os
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
@@ -52,7 +53,16 @@ async def simulate():
     socket.receive.side_effect=wait
     client=MagicMock()
     upstream=client.ws_connect.return_value.__aenter__.return_value
-    upstream.receive.return_value=SimpleNamespace(type=api.aiohttp.WSMsgType.TEXT,data='{"type":"session.updated"}')
+    async def ack():
+        sent=upstream.send_json.await_args.args[0]
+        if sent["type"]=="session.update":
+            assert "tools" not in sent["session"]
+            event={"type":"session.updated"}
+        else:
+            assert "Алина" in sent["item"]["content"][0]["text"]
+            event={"type":"conversation.item.created","item":{"id":sent["item"]["id"]}}
+        return SimpleNamespace(type=api.aiohttp.WSMsgType.TEXT,data=json.dumps(event))
+    upstream.receive.side_effect=ack
     upstream.__aiter__.side_effect=events
     finish=AsyncMock()
     claim=AsyncMock(return_value="test")
@@ -62,7 +72,7 @@ async def simulate():
             asyncio=SimpleNamespace(**{**vars(asyncio),"sleep":sleep}),
             AsyncSessionLocal=MagicMock(),authenticate=lambda data:(1,{}),
             get_voice_provider=AsyncMock(return_value="yandex"),voice_available=lambda **kw:True,
-            registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
+            addressing=AsyncMock(return_value="Алина"),registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
             snapshot=AsyncMock(return_value={"enabled":False}),claim=claim,finish=finish,reserve=reserve,
             connection=lambda **kw:SimpleNamespace(session={},url="",model="",headers={})))
         stack.enter_context(patch.object(api.aiohttp,"ClientSession",return_value=MagicMock(__aenter__=AsyncMock(return_value=client))))

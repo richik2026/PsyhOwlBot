@@ -10,7 +10,7 @@ import time
 import aiohttp
 from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
 
-from app.api.miniapp_user import get_style, get_voice_provider
+from app.api.miniapp_user import get_style, get_voice_provider, addressing
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import VoiceProviderError, provider_category, OWNER_ERRORS
 from app.miniapp.voice_provider import connection, voice_available, owner_error
@@ -85,13 +85,14 @@ async def voice(socket: WebSocket):
             if not voice_available(provider=provider):
                 raise HTTPException(503, "Голосовое общение пока недоступно")
             if provider == "qwen" and auth.get("consent_version") != 2:
-                raise HTTPException(403, "Обнови Mini App через /start и подтверди обработку голоса в Alibaba Cloud Qwen")
+                raise HTTPException(403, "Обнови Mini App через /start и подтверди обработку голоса")
             consent = auth.get("consent_provider")
             if consent != provider and not (provider == "openai" and consent is None):
-                raise HTTPException(403, "Модель общения изменилась. Начни разговор заново и подтверди обработку голоса.")
+                raise HTTPException(403, "Изменились настройки разговора. Начни разговор заново и подтверди обработку голоса.")
             user = await registered_user(db, uid, info)
             user_id = user.id
             style = await get_style(db)
+            address = await addressing(db, user)
             memory = await snapshot(db, user_id)
             topic_context = topics.recent_context(await summaries(db, user_id, 15)) if memory.get("topics") else ""
             await db.commit()
@@ -104,14 +105,15 @@ async def voice(socket: WebSocket):
             nonlocal stage, free, paid, generation, block_start, reason, started, elapsed, remaining
             config = connection(owner=owner, uid=uid, instructions=INSTRUCTIONS, style=style, provider=provider)
             session_config = config.session.copy()
-            context = memory_context(memory["facts"]) if memory["enabled"] else None
-            if context:
+            context = address
+            if memory["enabled"]:
+                context += "\n" + memory_context(memory["facts"])
                 session_config["tools"] = [memory_tool()]
                 if memory.get("topics"):
                     context += topic_context
                     session_config["tools"].extend(topics.tools())
-                if provider != "yandex":
-                    session_config["instructions"] = session_config["instructions"] + "\n" + context
+            if provider != "yandex":
+                session_config["instructions"] = session_config["instructions"] + "\n" + context
             stage = "provider_connect"
             async with client.ws_connect(config.url,
                 params={"model":config.model}, headers=config.headers, heartbeat=20, max_msg_size=2_000_000) as upstream:
@@ -145,11 +147,9 @@ async def voice(socket: WebSocket):
                             return PCMRateBridge(16000 if provider == "qwen" else 24000, 24000, capture_rate)
                         if evt.get("type") == "error":
                             error = evt.get("error")
-                            if provider in ("yandex", "qwen") and not context:
-                                log.warning("%s SESSION UPDATE ERROR: %s", provider.upper(), startup_error_summary(error))
                             raise VoiceProviderError(provider_category(error))
                 bridge = await asyncio.wait_for(wait_initialized(), timeout=15)
-                if context and provider == "yandex":
+                if provider == "yandex":
                     # Preserve the saved agent's instructions and voice; add per-user context
                     # in a system conversation item, not by replacing prompt.id.
                     import uuid
@@ -235,7 +235,7 @@ async def voice(socket: WebSocket):
                                     qwen_cancel_pending = False
                                     continue
                             raise VoiceProviderError(provider_category(error))
-                        if context and playing and kind in ("response.output_item.done", "response.function_call_arguments.done") and (not evt.get("response_id") or evt.get("response_id") == response_id):
+                        if memory["enabled"] and playing and kind in ("response.output_item.done", "response.function_call_arguments.done") and (not evt.get("response_id") or evt.get("response_id") == response_id):
                             item = evt.get("item") if kind == "response.output_item.done" else evt
                             if isinstance(item, dict) and (kind != "response.output_item.done" or item.get("type") == "function_call"):
                                 call = parse_tool_call(item)
@@ -253,14 +253,14 @@ async def voice(socket: WebSocket):
                             if response.get("status") == "failed":
                                 details = response.get("status_details") or {}
                                 raise VoiceProviderError(provider_category(details.get("error")))
-                            if context and playing and response.get("status", "completed") == "completed":
+                            if memory["enabled"] and playing and response.get("status", "completed") == "completed":
                                 for item in response.get("output") or []:
                                     if not isinstance(item, dict) or item.get("type") != "function_call":
                                         continue
                                     call = parse_tool_call(item)
                                     if call and call[0] not in seen_calls and len(pending_tools) < 8:
                                         pending_tools[call[0]] = topics.parse(item) if memory.get("topics") and item.get("name") in (topics.SAVE, topics.FIND) else call[1]
-                            if context and pending_tools:
+                            if memory["enabled"] and pending_tools:
                                 calls, pending_tools = pending_tools, {}
                                 if playing and response.get("status", "completed") == "completed":
                                     if followups >= 3:
