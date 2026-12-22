@@ -85,10 +85,9 @@ class AdminReferralTests(unittest.IsolatedAsyncioTestCase):
             own=await users(uid)
             self.assertEqual(own["scope"],"referrals")
             self.assertEqual(own["total"],1)
-            self.assertEqual(own["totals"]["estimated_margin_rub"],"299.10")
-            self.assertEqual(own["totals"]["user_count"],1)
-            self.assertEqual(own["totals"]["payer_count"],1)
-            self.assertEqual(own["totals"]["spoken_seconds"],600)
+            self.assertEqual(own["totals_scope"], "all")
+            self.assertFalse(own["can_manage"])
+            self.assertEqual(own["totals"], (await users(MAIN_ADMIN_TELEGRAM_ID))["totals"])
             item=own["users"][0]
             self.assertEqual(item["paid_remaining_seconds"],3000)
             self.assertEqual(item["paid_used_seconds"],600)
@@ -103,7 +102,11 @@ class AdminReferralTests(unittest.IsolatedAsyncioTestCase):
                 await db.commit()
             filtered=await api.users(api.StatsRequest(init_data=signed(uid),q="nothing"+prefix), Response())
             self.assertEqual(filtered["total"],0)
-            t=filtered["totals"]
+            self.assertEqual(filtered["totals"], (await users(uid+1))["totals"])
+            from app.admins.user_stats import business_totals
+            from app.users.models import User
+            async with AsyncSessionLocal() as db:
+                t=await business_totals(db,[User.telegram_id == uid+2],Decimal(6),Decimal(10))
             self.assertEqual(t["currencies"],[dict(currency="RUB",gross="599.00",refunds="100.00",net="499.00")])
             self.assertEqual((t["payment_count"],t["payer_count"],t["refund_count"]),(2,1,1))
             self.assertEqual((t["call_count"],t["caller_count"],t["spoken_seconds"]),(2,1,630))
@@ -113,8 +116,11 @@ class AdminReferralTests(unittest.IsolatedAsyncioTestCase):
                 db.add(Sale(user_id=user.id,amount=10,currency="XTR"))
                 await db.commit()
             self.assertIsNone((await users(uid))["totals"]["estimated_margin_rub"])
-            self.assertEqual((await users(uid+1))["totals"]["payment_count"],0)
+            other=await users(uid+1)
+            self.assertEqual(other["users"],[])
+            self.assertFalse(other["can_manage"])
             all_users=await users(MAIN_ADMIN_TELEGRAM_ID)
+            self.assertEqual(other["totals"],all_users["totals"])
             self.assertGreaterEqual(all_users["totals"]["user_count"],3)
             self.assertGreaterEqual(all_users["totals"]["spoken_seconds"],630)
             self.assertEqual(all_users["scope"],"all")

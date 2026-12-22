@@ -4,7 +4,7 @@ from aiogram.fsm.context import FSMContext
 from app.bot.handlers.support import send_support_prompt
 from aiogram.types import InlineKeyboardMarkup, Message
 from app.bot.keyboards.main import purchase_button
-import os
+from app.payments.tribute.catalog import digital_live
 
 router = Router()
 
@@ -13,7 +13,7 @@ async def subscription_handler(message: Message) -> None:
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[purchase_button("🤍 Выбрать пакет")]])
     await message.answer(
         "Выбери пакет на 1, 4, 12, 24 или 36 часов."
-        + (" Оплата временно недоступна." if os.getenv("TRIBUTE_DIGITAL_CHECKOUT_ENABLED")!="true" else ""),
+        + (" Оплата временно недоступна." if not digital_live() else ""),
         reply_markup=keyboard,
     )
 

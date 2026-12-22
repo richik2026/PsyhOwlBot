@@ -83,7 +83,8 @@ async def business_totals(session, scope, rate, fee):
 async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset: int, limit: int):
     scope = [] if owner else [User.referrer_admin_id == admin.id]
     rate, fee = pricing()
-    totals = await business_totals(session, scope, rate, fee)
+    # The ledger is shared. Only individual records use the referral filter.
+    totals = await business_totals(session, [], rate, fee)
     query = q.strip().lstrip('@')
     if query:
         scope.append(or_(func.lower(User.first_name).contains(query.lower(), autoescape=True),
@@ -142,5 +143,5 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
             'paid_spent_recorded_seconds':int(lifetime_usage.get(user.id,0))+(max(0,sub.used_seconds) if sub else 0),
             'referrer':{'telegram_id':str(admin_tg), 'name':admin_name, 'username':admin_tag} if admin_tg is not None else None,
             **financial_summary(spent, revenues[user.id], rate, fee)})
-    return {'totals':totals, 'can_manage':owner, 'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
+    return {'totals_scope':'all', 'totals':totals, 'can_manage':owner, 'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
             'estimated_rub_per_minute':money(rate),'estimated_fee_percent':money(fee)}

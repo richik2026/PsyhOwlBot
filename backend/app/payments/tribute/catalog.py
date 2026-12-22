@@ -123,11 +123,13 @@ def audit_products(rows):
         if raw.get("starsAmountEnabled") is not True:
             flag=raw.get("starsAmountEnabled")
             flag_text="false" if flag is False else "не указан"
-            errors.append("Оплата Stars не подтверждена API ("+flag_text+")")
+            errors.append("Оплата Stars не подтверждена API ("+flag_text+"). В Tribute открой товар, укажи цену в звёздах и сохрани.")
         if p.code=="premium" and re.search(r"200\s*час",str(raw.get("description") or ""),re.I):
             errors.append("В описании всё ещё 200 часов; нужно 180")
         report["id"]=product_id if type(product_id) is int and 0<product_id<2**63 else None
         report["stars"]=stars if type(stars) is int and 0<stars<10**9 else None
+        if raw.get("starsAmountEnabled") is True and report["stars"] is None:
+            errors.append("Нет цены в Stars. Укажи положительную цену в звёздах в Tribute.")
         if errors:
             report["reason"]=errors[0]
             report["checks"]=errors[1:]
@@ -142,7 +144,7 @@ def verified_products(rows):
 
 
 _cache = None
-async def catalog():
+async def catalog(*, refresh=False):
     global _cache
     key = os.getenv("TRIBUTE_API_KEY", "")
     if not key:
@@ -155,7 +157,7 @@ async def catalog():
     # Cache only successful reads. No key is ever returned to the browser or written to logs.
     cache_key = (key, codes)
     now = time.monotonic()
-    if _cache and _cache[0] == cache_key and now < _cache[1]:
+    if not refresh and _cache and _cache[0] == cache_key and now < _cache[1]:
         return _cache[2]
     rows = []
     timeout = aiohttp.ClientTimeout(total=7)
@@ -176,9 +178,17 @@ async def catalog():
     raise ValueError("Catalog exceeds page limit")
 
 
+def digital_live():
+    return os.getenv("TRIBUTE_DIGITAL_CHECKOUT_ENABLED", "").strip().lower() == "true"
+
+
+def test_mode():
+    return os.getenv("TRIBUTE_TEST_CHECKOUT", "").strip().lower() == "true"
+
+
 async def checkout_urls(owner=False):
-    live = os.getenv("TRIBUTE_DIGITAL_CHECKOUT_ENABLED") == "true"
-    test = owner and os.getenv("TRIBUTE_TEST_CHECKOUT") == "true"
+    live = digital_live()
+    test = owner and test_mode()
     if not (live or test):
         return {}
     try:
@@ -198,7 +208,7 @@ async def merchant_status():
     configured = bool(os.getenv("TRIBUTE_API_KEY"))
     reports,count={},None
     try:
-        products = await catalog() if configured else {}
+        products = await catalog(refresh=True) if configured else {}
         error = None
         if configured and _cache and len(_cache)==5:
             _,_,_,reports,count=_cache
@@ -207,9 +217,9 @@ async def merchant_status():
     except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, AttributeError):
         products = {}
         error = "Не удалось получить каталог Tribute"
-    return {"configured":configured,"live":os.getenv("TRIBUTE_DIGITAL_CHECKOUT_ENABLED")=="true",
-        "test":os.getenv("TRIBUTE_TEST_CHECKOUT")=="true",
+    return {"configured":configured,"live":digital_live(),
+        "test":test_mode(),
         "premium_enabled":os.getenv("TRIBUTE_PREMIUM_ENABLED")=="true",
         "error":error,"catalog_count":count,"products":[{"plan":p.name,"code":p.code,"verified":p.code in products,
              "id":products.get(p.code,{}).get("id"),"stars":products.get(p.code,{}).get("stars"),
-             **reports.get(p.code,{})} for p in PLANS.values()]}
+             **reports.get(p.code,{})} for p in PLANS.values() if p.code in PACKS]}

@@ -25,6 +25,22 @@ ROWS=[raw(p,i+101) for i,p in enumerate(PLANS[k] for k in ("intro","plus","premi
 CATALOG=verified_products(ROWS)
 
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_approval_and_sales_are_independent(self):
+        from app.payments.tribute import catalog as module
+        row = raw(PLANS["hour1"],195699)
+        for changes in ({"starsAmountEnabled":False},{"starsAmount":None},{"starsAmount":0}):
+            self.assertEqual(verified_products([{**row, **changes}]),{})
+        with patch.dict(os.environ, {"TRIBUTE_DIGITAL_CHECKOUT_ENABLED":"false",
+                "TRIBUTE_TEST_CHECKOUT":"false","TRIBUTE_API_KEY":"fake"},clear=True), patch.object(
+                module, "catalog", new=AsyncMock(return_value=verified_products([row]))) as fetch:
+            self.assertEqual(await checkout_urls(),{})
+            state=await module.merchant_status()
+            fetch.assert_awaited_once_with(refresh=True)
+            self.assertFalse(state["live"])
+            self.assertEqual(len(state["products"]),5)
+            os.environ["TRIBUTE_DIGITAL_CHECKOUT_ENABLED"]=" True "
+            self.assertEqual(await checkout_urls(),{"hour1":"https://t.me/tribute/app?startapp=pOUr"})
+
     async def test_published_time_pack_links(self):
         expected = [("OUr",1,990), ("OUs",4,3290), ("OUu",12,8990),
                     ("OUv",24,15990), ("OUw",36,21990)]
