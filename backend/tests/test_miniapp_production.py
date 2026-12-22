@@ -111,6 +111,31 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(other,instructions)
                 self.assertNotIn("private-trait",instructions)
 
+    async def test_reply_ledger(self):
+        import asyncio
+        from fastapi import HTTPException
+        from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
+        async def send(auth=self.auth):
+            return await api.chat(api.TextRequest(init_data=auth,text="Как справиться с волнением?"),Response())
+        with patch.object(api,"chat_provider",return_value="yandex"), patch.object(api,"ask_ai",new=AsyncMock(return_value="Ответ")) as ai:
+            self.assertEqual((await self.profile())["chat_remaining"],3)
+            ai.side_effect=HTTPException(503,"offline")
+            with self.assertRaises(HTTPException):
+                await send()
+            self.assertEqual((await self.profile())["chat_remaining"],3)
+            ai.side_effect=None
+            for n in (2,1,0):
+                await asyncio.sleep(1.02)
+                self.assertEqual((await send())["chat_remaining"],n)
+            await api.clear(api.AuthRequest(init_data=self.auth),Response())
+            with self.assertRaises(HTTPException) as e:
+                await send()
+            self.assertEqual(e.exception.status_code,402)
+            self.assertEqual(ai.await_count,4)
+            self.assertEqual((await self.profile())["remaining_seconds"],600)
+            for _ in range(4):
+                self.assertIsNone((await send(signed(MAIN_ADMIN_TELEGRAM_ID)))["chat_remaining"])
+
     async def test_yandex_chat_and_followup(self):
         env={"YANDEX_CLOUD_API_KEY":"synthetic","YANDEX_CLOUD_FOLDER_ID":"folder",
              "OPENAI_CHAT_ENABLED":"false","OPENAI_API_KEY":""}

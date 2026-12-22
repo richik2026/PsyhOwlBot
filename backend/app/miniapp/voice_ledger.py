@@ -26,7 +26,7 @@ async def claim(user_id):
         day=await day_for(db,user_id,now)
         quota=balances(user,sub,now,packages,day.seconds if day else 0,is_admin=await admin_access(db,user))
         if not quota["call_available_seconds"]:
-            if not quota["admin_limit_seconds"] and quota["future_paid_seconds"]:
+            if not quota["unlimited"] and quota["future_paid_seconds"]:
                 raise HTTPException(429,"Минуты текущего периода закончились. Дождись следующего периода.")
             raise HTTPException(402,"Минуты разговора закончились")
         existing = await db.scalar(select(VoiceCall.id).where(VoiceCall.user_id==user_id,
@@ -59,7 +59,7 @@ async def reserve(user_id,call_id):
             max(1,int((source[0]-now).total_seconds())) if source[0] else CHUNK_SECONDS) if source else 0
         limit=min(CHUNK_SECONDS,quota["call_available_seconds"])
         # A reservation always remembers the wallet that must receive its refund.
-        if quota["admin_limit_seconds"]:
+        if quota["unlimited"]:
             source = (None, "admin", user)
             free, paid = 0, limit
         elif quota["gift_seconds"]:
@@ -69,7 +69,7 @@ async def reserve(user_id,call_id):
             free,paid=allocation(quota["welcome_seconds"],paid_available,limit)
         count=free+paid
         if not count:
-            reason = "period_limit" if not quota["admin_limit_seconds"] and quota["future_paid_seconds"] else "exhausted"
+            reason = "period_limit" if not quota["unlimited"] and quota["future_paid_seconds"] else "exhausted"
             return 0,0,reason,quota["remaining_seconds"]
         user.welcome_seconds-=free
         generation=(source[1] if paid else "free",source[2].id if paid else None,moscow_day(now),source[0] if paid else None)

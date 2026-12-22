@@ -8,6 +8,7 @@ from app.users.models import WELCOME_SECONDS
 from app.admins.models import Admin
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 
+# Rolling compatibility value for numeric clients. Admin usage never drains it.
 ADMIN_SECONDS = 222_222 * 60
 
 
@@ -55,13 +56,13 @@ def balances(user, subscription, now=None, packages=(), day_used=0, *, is_admin=
     permanent = sum(max(0,p.total_seconds-p.used_seconds) for p in active_packages if p.ends_at is None)
     gift = max(0, getattr(user, "gift_seconds", 0) or 0)
     personal = paid + free + gift
-    remain = max(0, ADMIN_SECONDS - (user.admin_used_seconds or 0)) if is_admin else personal
+    remain = ADMIN_SECONDS if is_admin else personal
     plan_name = " + ".join(PLANS[k].name for k in PLANS if k in plan_codes)
     return {"has_subscription":bool(plan_codes or future),"remaining_seconds":remain,
         "welcome_seconds":free,"paid_seconds":paid,"paid_total_seconds":total_paid,"paid_used_seconds":used_paid,
         "total_seconds":ADMIN_SECONDS if is_admin else total_paid+max(free,WELCOME_SECONDS)+gift,
         "gift_seconds":gift,"personal_seconds":personal,
-        "admin_limit_seconds":ADMIN_SECONDS if is_admin else None,
+        "unlimited":is_admin,"admin_limit_seconds":None,
         "permanent_seconds":permanent,
         "active_until":max(end_dates).isoformat()+"Z" if end_dates and not permanent else None,
         "call_available_seconds":remain,

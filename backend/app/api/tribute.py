@@ -198,6 +198,7 @@ async def webhook(request: Request):
             sub.active_until = expiry
             sub.total_seconds = TOTAL_SECONDS
             sub.used_seconds = 0
+            sub.chat_used = 0
             sub.daily_limit_seconds = DAILY_LIMIT_SECONDS
         await db.commit()
     return {"status":"ok"}

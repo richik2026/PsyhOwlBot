@@ -19,6 +19,7 @@ class TributePurchase(Base):
 
 
 class PaidPackage(Base):
+    chat_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     __tablename__ = "paid_packages"
     __table_args__ = (UniqueConstraint("purchase_id","starts_at", name="uq_paid_package_period"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

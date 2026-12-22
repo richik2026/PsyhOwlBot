@@ -9,6 +9,7 @@ WELCOME_SECONDS = 10 * 60
 
 
 class User(Base):
+    chat_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -26,6 +27,7 @@ class User(Base):
 
 
 class MinuteGrant(Base):
+    chat_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     __tablename__ = "minute_grants"
 
     request_id: Mapped[str] = mapped_column(String(36), primary_key=True)

@@ -143,6 +143,7 @@ class MinuteGrantTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((free,paid,source[0]),(0,10,"gift"))
             await finish(user_id,call,0,4,source)
             personal=77*3600-6
+            self.assertEqual((await profile())["chat_remaining"],3+77*12)
             self.assertEqual((await profile())["remaining_seconds"],personal)
             add=api.AddRequest(init_data=owner,telegram_id=str(uid))
             await api.add_admin(add,Response())
@@ -159,7 +160,7 @@ class MinuteGrantTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(stats["can_manage"])
             row=next(r for r in stats["users"] if r["telegram_id"]==str(uid))
             self.assertTrue(row["is_admin"])
-            self.assertEqual(row["remaining_seconds"],cap-7)
+            self.assertEqual(row["remaining_seconds"],cap)
             self.assertEqual(row["gift_seconds"],personal)
             self.assertFalse(row["payments"])
             async with AsyncSessionLocal() as db:
@@ -167,11 +168,14 @@ class MinuteGrantTests(unittest.IsolatedAsyncioTestCase):
                 await db.commit()
             self.assertEqual((await profile())["remaining_seconds"],personal)
             await api.add_admin(add,Response())
-            self.assertEqual((await profile())["remaining_seconds"],cap-7)
+            self.assertEqual((await profile())["remaining_seconds"],cap)
             async with AsyncSessionLocal() as db:
                 u=await get_user_by_telegram_id(db,uid)
                 u.admin_used_seconds=cap
                 await db.commit()
-            with self.assertRaises(HTTPException) as exc:
-                await claim(user_id)
-            self.assertEqual(exc.exception.status_code,402)
+            self.assertTrue((await profile())["unlimited"])
+            self.assertIsNone((await profile())["chat_remaining"])
+            call=await claim(user_id)
+            free,paid,source,_=await reserve(user_id,call)
+            self.assertEqual((free,paid,source[0]),(0,10,"admin"))
+            await finish(user_id,call)

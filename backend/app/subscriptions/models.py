@@ -7,6 +7,7 @@ from app.database.base import Base
 
 
 class Subscription(Base):
+    chat_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     __tablename__ = "subscriptions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
