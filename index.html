@@ -403,7 +403,11 @@ return class App extends React.Component{
    window.addEventListener('focus',this.focusHandler);window.addEventListener('pagehide',this.pageExit);
    this.checkAdminAccess();
  }
- componentDidUpdate(prevProps,prevState){const s=this.state;if(prevState.page!==s.page){if(prevState.page==='memory')this.setState({exportText:'',memoryData:null});window.scrollTo(0,0);if(prevState.page==='adminusers'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''})}if(!['admin','adminadd','appearance','adminusers'].includes(s.page)&&['admin','adminadd','appearance','adminusers'].includes(prevState.page))this.setState({adminData:null,adminTarget:'',adminResult:'',adminError:''})}if(s.page==='admin'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadAdmin();if(s.page==='adminusers'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadUserStats(0,'');if(prevState.adminMode==='live'&&s.adminMode!=='live'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,adminData:null})}if(s.page==='profile'&&prevState.page!=='profile'&&this.adminBase)this.refreshProfile()}
+ componentDidUpdate(prevProps,prevState){const s=this.state;
+   if(s.page==='chat'&&this.messageList&&(prevState.page!==s.page||prevState.prefs.messages!==s.prefs.messages||prevState.pendingText!==s.pendingText)){
+     this.messageList.scrollTop=this.messageList.scrollHeight;
+   }
+   if(prevState.page!==s.page){if(prevState.page==='memory')this.setState({exportText:'',memoryData:null});window.scrollTo(0,0);if(prevState.page==='adminusers'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''})}if(!['admin','adminadd','appearance','adminusers'].includes(s.page)&&['admin','adminadd','appearance','adminusers'].includes(prevState.page))this.setState({adminData:null,adminTarget:'',adminResult:'',adminError:''})}if(s.page==='admin'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadAdmin();if(s.page==='adminusers'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadUserStats(0,'');if(prevState.adminMode==='live'&&s.adminMode!=='live'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,adminData:null})}if(s.page==='profile'&&prevState.page!=='profile'&&this.adminBase)this.refreshProfile()}
  componentWillUnmount(){clearInterval(this.timer);clearTimeout(this.toastTimer);this.voice?.finish();window.removeEventListener('focus',this.focusHandler);window.removeEventListener('pagehide',this.pageExit)}
  save=(obj)=>this.setState(s=>({prefs:{...s.prefs,...obj}}));
  go=(page)=>{if(['admin','adminadd','appearance','adminusers'].includes(page)&&this.state.adminMode!=='live'){this.toast('Недостаточно прав');return}this.setState(s=>({page,stack:[...s.stack,s.page],menu:false,edit:false,...(page==='plus'?{planIndex:0,moreHours:false}:{})}))};
@@ -471,7 +475,24 @@ return class App extends React.Component{
    try{const r=await this.request('mood',{day:day||a.today,mood:i});this.setState(s=>({account:{...s.account,moods:r.moods},prefs:{...s.prefs,homeMoodDate:a.today,homeMood:r.moods.find(m=>m.day===a.today)?.mood??null},moodNote:'',modal:null}));this.toast('Настроение отмечено')}catch(e){this.toast(e.message)}
  };
  note=async()=>{if(this.state.noteBusy)return;this.setState({noteBusy:true,modal:null});try{const r=await this.request('note');this.setState({moodNote:r.note||'Сначала отметь своё настроение.'})}catch(e){this.toast(e.message)}finally{this.setState({noteBusy:false})}};
- send=async()=>{const text=this.state.draft.trim();if(!text||this.state.chatBusy)return;this.setState({chatBusy:true});try{const r=await this.request('chat',{text});this.setState(s=>({draft:'',prefs:{...s.prefs,messages:[...s.prefs.messages,{who:'me',text},{who:'owl',text:r.text}]}}))}catch(e){if(e.status===402)this.setState({modal:{type:'exhausted'}});else this.toast(e.message)}finally{this.setState({chatBusy:false})}};
+ send=async()=>{
+   const text=this.state.draft.trim();
+   if(!text||this.chatPending||!this.state.account?.chat_available)return;
+   this.chatPending=true;
+   const history=this.state.prefs.messages.slice(-12).map(({who,text})=>({who,text:text.slice(0,3000)}));
+   this.setState({chatBusy:true,pendingText:text,draft:''});
+   try{
+     const r=await this.request('chat',{text,history});
+     this.setState(s=>({pendingText:'',prefs:{...s.prefs,messages:[...s.prefs.messages,{who:'me',text},{who:'owl',text:r.text}]}}));
+   }catch(e){
+     this.setState({draft:text});
+     if(e.status===402)this.setState({modal:{type:'exhausted'}});
+     else this.toast(e.message);
+   }finally{
+     this.chatPending=false;
+     this.setState({chatBusy:false,pendingText:''});
+   }
+ };
  openMemory=()=>{this.setState({memoryData:null,exportText:''});this.go('memory');this.memoryAction('memory/status')};
  memoryAction=async(endpoint,extra={})=>{
    if(this.memoryPending)return;
@@ -655,7 +676,7 @@ return class App extends React.Component{
  h('div',{className:'call-v3-controls'},control('mic','Микрофон',this.setMute,s.muted,s.muted?'mic-off':'mic'),control('end','Завершить',this.end,false,'hang'),control('sound','Звук',this.setSpeaker,!s.speaker,s.speaker?'sound':'sound-off')),
  h('p',{className:'call-v3-note'},a?'Доступно: '+duration(Math.max(0,a.remaining_seconds-(s.seconds-(s.balanceAt||0)))):''))];
  }
- case 'chat':return [h('header',{className:'header chat-header'},B(I('back'),this.back,'icon-btn'),h('div',{className:'chat-title'},photo('krish-avatar','avatar'),h('div',null,h('h1',null,'Совёнок'),h('small',{className:'online'},a?.chat_available?'● Онлайн':'Недоступен'))),h('span')),h('div',{className:'messages'},...(p.messages||[]).map((m,i)=>h('div',{key:i,className:'bubble '+m.who},m.text)),!p.messages.length?h('p',{className:'muted center'},a?.chat_available?'Напиши, чем хочешь поделиться.':'Чат пока недоступен'):null),h('form',{className:'composer',onSubmit:e=>{e.preventDefault();this.send()}},h('input',{placeholder:'Написать сообщение...',value:s.draft,onChange:e=>this.setState({draft:e.target.value}),'aria-label':'Сообщение',maxLength:3000}),h('button',{type:'submit',className:'send','aria-label':'Отправить',disabled:s.chatBusy||!a?.chat_available},s.chatBusy?'…':I('send',20)))];
+ case 'chat':return [h('header',{className:'header chat-header'},B(I('back'),this.back,'icon-btn'),h('div',{className:'chat-title'},photo('krish-avatar','avatar'),h('div',null,h('h1',null,'Совёнок'),h('small',{className:'online'},a?.chat_available?'● Онлайн':'Недоступен'))),h('span')),h('div',{className:'messages',ref:el=>{this.messageList=el},'aria-live':'polite'},...(p.messages||[]).map((m,i)=>h('div',{key:i,className:'bubble '+m.who},m.text)),s.pendingText?h('div',{className:'bubble me'},s.pendingText):null,s.pendingText?h('small',{className:'muted',role:'status'},'Криш печатает…'):null,!s.pendingText&&!p.messages.length?h('p',{className:'muted center'},a?.chat_available?'Напиши, чем хочешь поделиться.':'Чат пока недоступен'):null),h('form',{className:'composer',onSubmit:e=>{e.preventDefault();this.send()}},h('input',{placeholder:'Написать сообщение...',readOnly:s.chatBusy,disabled:!a?.chat_available,value:s.draft,onChange:e=>this.setState({draft:e.target.value}),'aria-label':'Сообщение',maxLength:3000}),h('button',{type:'submit',className:'send','aria-label':'Отправить',disabled:s.chatBusy||!a?.chat_available||!s.draft.trim()},s.chatBusy?'…':I('send',20)))];
  case 'diary':{
    const entries=a?.moods||[], map=new Map(entries.map(v=>[v.day,v.mood]));
    const today=a?localDate(a.today):null, first=a?localDate(a.since):null;
