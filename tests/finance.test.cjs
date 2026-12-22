@@ -22,3 +22,8 @@ test('scoped losses and payments in different currencies',()=>{
  data.totals.currencies.push({currency:'XTR',gross:50,refunds:0,net:50});
  assert.match(render(data),/Разные валюты.*599 ₽ · 50 XTR/);
 });
+test('admins see project totals above their own referrals',()=>{
+ const view=render({...sample,scope:'referrals',totals_scope:'all'});
+ assert.match(view,/Итоги проекта.*386,1 ₽/);
+ assert.doesNotMatch(view,/Твои приглашённые/);
+});
