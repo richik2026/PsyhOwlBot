@@ -306,6 +306,12 @@ async function krishBoot(configPromise){
 .stats-paging {display:flex;justify-content:space-between;gap:10px;align-items:center;}
 .stats-paging button {padding:8px 13px;font-size:12px;}
 .stats-paging button:disabled {opacity:.4;}
+.stats-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.stats-actions button {flex:1 1 124px;min-height:44px;font-size:13px;padding:8px;line-height:1.2}
+.stats-actions button:disabled {opacity:.55}
+.stats-actions p,.stats-actions select {flex:1 0 100%;max-width:100%;margin:0;overflow-wrap:anywhere}
+.stats-actions p {font-size:13px;line-height:1.45;color:#f6e5c4}
+.stats-actions select {background:#162e24;color:#ffefcf;padding:12px;border:1px solid #d6bd8460;border-radius:12px;font-size:16px}
 .stats-note {font-size:11px;color:#becbb8;text-align:center;line-height:1.5;}
 /* Startup scene: visible before React mounts and removed as soon as verification succeeds. */
 .krish-start {
@@ -371,7 +377,7 @@ const moodFace=i=>h('svg',{viewBox:'0 0 36 36','aria-hidden':true},h('circle',{c
 const initial={history:[],homeMoodDate:'',homeMood:null,analysis:true,notifications:false,voice:'cedar',style:'Заботливый',name:'',interests:'',activity:'',traits:'',messages:[]};
 const isoDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const localDate=iso=>new Date(iso+'T12:00:00');
-const duration=seconds=>seconds==null?'—':Math.floor(seconds/60)+' мин'+(seconds%60?' '+seconds%60+' сек':'');
+const duration=seconds=>seconds==null?'—':Math.floor(seconds/60).toLocaleString('ru-RU')+' мин'+(seconds%60?' '+seconds%60+' сек':'');
 const timezone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const voiceNames={cedar:'Cedar · рекомендуемый',marin:'Marin · выразительный',alloy:'Тёплый и спокойный',coral:'Мягкий и заботливый',ash:'Дружелюбный и бодрый',sage:'Спокойный и глубокий'};
 const timePacks=[
@@ -407,7 +413,7 @@ return class App extends React.Component{
    if(s.page==='chat'&&this.messageList&&(prevState.page!==s.page||prevState.prefs.messages!==s.prefs.messages||prevState.pendingText!==s.pendingText)){
      this.messageList.scrollTop=this.messageList.scrollHeight;
    }
-   if(prevState.page!==s.page){if(prevState.page==='memory')this.setState({exportText:'',memoryData:null});window.scrollTo(0,0);if(prevState.page==='adminusers'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''})}if(!['admin','adminadd','appearance','adminusers'].includes(s.page)&&['admin','adminadd','appearance','adminusers'].includes(prevState.page))this.setState({adminData:null,adminTarget:'',adminResult:'',adminError:''})}if(s.page==='admin'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadAdmin();if(s.page==='adminusers'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadUserStats(0,'');if(prevState.adminMode==='live'&&s.adminMode!=='live'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,adminData:null})}if(s.page==='profile'&&prevState.page!=='profile'&&this.adminBase)this.refreshProfile()}
+   if(prevState.page!==s.page){if(prevState.page==='memory')this.setState({exportText:'',memoryData:null});window.scrollTo(0,0);if(prevState.page==='adminusers'){this.setState({userAction:null});this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,statsError:'',statsQuery:'',statsApplied:''})}if(!['admin','adminadd','appearance','adminusers'].includes(s.page)&&['admin','adminadd','appearance','adminusers'].includes(prevState.page))this.setState({adminData:null,adminTarget:'',adminResult:'',adminError:''})}if(s.page==='admin'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadAdmin();if(s.page==='adminusers'&&s.adminMode==='live'&&(prevState.page!==s.page||prevState.adminMode!=='live'))this.loadUserStats(0,'');if(prevState.adminMode==='live'&&s.adminMode!=='live'){this.statsStamp=(this.statsStamp||0)+1;this.setState({statsData:null,statsBusy:false,adminData:null})}if(s.page==='profile'&&prevState.page!=='profile'&&this.adminBase)this.refreshProfile()}
  componentWillUnmount(){clearInterval(this.timer);clearTimeout(this.toastTimer);this.voice?.finish();window.removeEventListener('focus',this.focusHandler);window.removeEventListener('pagehide',this.pageExit)}
  save=(obj)=>this.setState(s=>({prefs:{...s.prefs,...obj}}));
  go=(page)=>{if(['admin','adminadd','appearance','adminusers'].includes(page)&&this.state.adminMode!=='live'){this.toast('Недостаточно прав');return}this.setState(s=>({page,stack:[...s.stack,s.page],menu:false,edit:false,...(page==='plus'?{planIndex:0,moreHours:false}:{})}))};
@@ -589,26 +595,62 @@ return class App extends React.Component{
    finally{this.setState({adminBusy:false})}
  };
  copyReferral=async(url)=>{try{await navigator.clipboard.writeText(url);this.toast('Реферальная ссылка скопирована')}catch{this.toast('Выдели и скопируй ссылку из поля')}};
- loadUserStats=async(offset=0,q=this.state.statsApplied)=>{
+ loadUserStats=async(offset=0,q=this.state.statsApplied,retain=false)=>{
    if(this.state.adminMode!=='live'||this.state.page!=='adminusers')return;
    const stamp=this.statsStamp=(this.statsStamp||0)+1;
-   this.setState({statsBusy:true,statsError:'',statsApplied:q,statsData:null});
-   try{const data=await this.adminRequest('users',{q,offset,limit:25});if(stamp===this.statsStamp&&this.state.page==='adminusers'&&this.state.adminMode==='live'){this.setState({statsData:data});window.scrollTo(0,0)}}
+   this.setState({statsBusy:true,statsError:'',statsApplied:q,statsData:retain?this.state.statsData:null,userAction:null});
+   try{const data=await this.adminRequest('users',{q,offset,limit:25});if(stamp===this.statsStamp&&this.state.page==='adminusers'&&this.state.adminMode==='live'){this.setState({statsData:data});if(!retain)window.scrollTo(0,0)}}
    catch(e){if(stamp!==this.statsStamp)return;if(e.status===403)this.setState({adminMode:'denied',statsData:null});this.setState({statsError:e.message||'Не удалось загрузить пользователей'})}
    finally{if(stamp===this.statsStamp)this.setState({statsBusy:false})}
+ };
+ confirmUserAction=async()=>{
+   const {userAction:action,statsData,statsApplied}=this.state;
+   if(!action||!statsData?.can_manage||this.actionPending||this.state.page!=='adminusers')return;
+   const grant=action.kind==='grant';
+   if(grant&&!timePacks.some(p=>p.id===action.plan))return;
+   this.actionPending=true;
+   this.setState({actionBusy:true,actionError:''});
+   try{
+     const result=await this.adminRequest(grant?'grant':'add',{telegram_id:action.id,...(grant?{plan:action.plan,request_id:action.key}:{})});
+     if(!result.ok)throw Error('Действие не подтверждено');
+     this.toast(grant?(result.already_granted?'Уже начислено · ':'Начислено · ')+duration(result.seconds):'Администратор назначен');
+     if(this.state.statsData===statsData)await this.loadUserStats(statsData.offset,statsApplied,true);
+   }catch(e){
+     this.setState({actionError:e.name==='AbortError'?'Нет подтверждения. Повтори этот же запрос.':e.message});
+   }finally{this.actionPending=false;this.setState({actionBusy:false})}
+ };
+ userActions=u=>{
+   const s=this.state,id=u.telegram_id;
+   if(!s.statsData?.can_manage)return null;
+   const action=s.userAction?.id===id?s.userAction:null;
+   const button=(label,fn,primary=false,disabled=false)=>h('button',{type:'button',className:primary?'primary':'secondary',onClick:fn,disabled:!!s.actionBusy||disabled},label);
+   const begin=(kind,plan='')=>this.setState({userAction:{id,kind,plan,key:kind==='grant'?crypto.randomUUID():null},actionError:''});
+   if(!action)return h('div',{className:'stats-actions'},
+     button('Выдать пакет',()=>begin('grant'),true),
+     !u.is_admin?button('Назначить админом',()=>begin('add')):null);
+   const grant=action.kind==='grant',pack=timePacks.find(p=>p.id===action.plan);
+   return h('div',{className:'stats-actions'},
+     h('p',null,(u.name||u.username||'Пользователь')+' · ID '+id),
+     grant?h('select',{'aria-label':'Пакет минут',value:action.plan,disabled:!!s.actionBusy,onChange:e=>begin('grant',e.target.value)},
+       h('option',{value:'',disabled:true},'Выбери пакет'),
+       ...timePacks.map(p=>h('option',{key:p.id,value:p.id},p.name+' · '+p.minutes+' мин'))):null,
+     h('p',null,grant?(u.is_admin?'Подарок поступит на личный баланс. Пока действует роль, расходуется лимит администратора.':'Минуты добавятся бесплатно, без срока действия.'):'Открыть админ-панель и предоставить лимит до 222 222 минут?'),
+     s.actionError?h('p',{role:'alert'},s.actionError):null,
+     button('Отмена',()=>this.setState({userAction:null})),
+     button(s.actionBusy?'Подожди…':grant?(pack?'Выдать '+pack.minutes+' мин':'Выдать'):'Назначить',this.confirmUserAction,true,grant&&!pack));
  };
  userStatsScreen=()=>{const s=this.state,d=s.statsData,live=s.adminMode==='live';
    if(!live)return [this.header('Статистика пользователей'),h('section',{className:'content'},h('p',{className:'panel adm-message'},'Раздел доступен только администраторам.'))];
    const fmt=v=>Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2});
    const rub=v=>v==null?'—':fmt(v)+' ₽';
    const rows=Array.isArray(d?.users)?d.users:[];
-   const userCard=u=>{const paid=Number(u.paid_total_seconds||0),used=Number(u.paid_used_seconds||0),left=Number(u.paid_remaining_seconds||0),gift=Number(u.welcome_seconds||0),margin=u.estimated_margin_rub==null?null:Number(u.estimated_margin_rub),payments=Array.isArray(u.payments)?u.payments:[],name=u.name||'Пользователь',tag=u.username?'@'+u.username:'Без @username',b=u.referrer;
-     const pct=paid>0?Math.min(100,Math.max(0,100*left/paid)):Math.min(100,100*gift/Math.max(600,gift));
+   const userCard=u=>{const paid=Number(u.paid_total_seconds||0),used=Number(u.paid_used_seconds||0),left=Number(u.paid_remaining_seconds||0),gift=Number(u.welcome_seconds||0)+Number(u.gift_seconds||0),margin=u.estimated_margin_rub==null?null:Number(u.estimated_margin_rub),payments=Array.isArray(u.payments)?u.payments:[],name=u.name||'Пользователь',tag=u.username?'@'+u.username:'Без @username',b=u.referrer;
+     const pct=u.admin_limit_seconds?100*u.remaining_seconds/u.admin_limit_seconds:paid>0?Math.min(100,Math.max(0,100*left/paid)):Math.min(100,100*gift/Math.max(600,gift));
      return h('article',{className:'stats-user',key:u.telegram_id},
-       h('div',{className:'stats-person'},h('div',{className:'stats-avatar','aria-hidden':true},Array.from(name)[0]?.toUpperCase()||'•'),h('div',{className:'stats-person-name'},h('strong',null,name),h('small',null,tag+' · ID '+u.telegram_id)),h('span',{className:'stats-badge'+(u.active?' active':'')},u.active?(u.plan_name||'Активная'):paid?'Израсходовано':'Нет пакета')),
-       h('div',{className:'stats-minutes'},h('div',{className:'stats-minutes-top'},h('small',null,'Доступно всего'),h('strong',null,duration(u.remaining_seconds))),h('div',{className:'stats-usage'},h('span',null,paid?'Оплаченные минуты':'Подарочные минуты'),h('b',null,paid?duration(left)+' / '+duration(paid):duration(gift)+' в подарок')),h('div',{className:'stats-meter',role:'progressbar','aria-label':'Остаток минут','aria-valuemin':0,'aria-valuemax':100,'aria-valuenow':Math.round(pct)},h('span',{style:{width:pct+'%'}})),h('div',{className:'stats-usage'},h('span',null,'Потрачено из платного пакета: ',h('b',null,duration(used))),h('span',null,'Подарочные: ',h('b',null,duration(gift)))),h('small',null,'Всего учтено разговоров: '+duration(u.spoken_seconds)),u.paid_spent_recorded_seconds!=null?h('small',null,'Из платных пакетов за всё время: '+duration(u.paid_spent_recorded_seconds)):null,u.future_paid_seconds>0?h('small',null,'В следующих периодах: '+duration(u.future_paid_seconds)):null),
+       h('div',{className:'stats-person'},h('div',{className:'stats-avatar','aria-hidden':true},Array.from(name)[0]?.toUpperCase()||'•'),h('div',{className:'stats-person-name'},h('strong',null,name),h('small',null,tag+' · ID '+u.telegram_id)),h('span',{className:'stats-badge'+(u.active?' active':'')},u.is_admin?'Админ':u.active?(u.plan_name||'Активная'):u.gift_seconds?'Подарок':paid?'Израсходовано':'Нет пакета')),
+       h('div',{className:'stats-minutes'},h('div',{className:'stats-minutes-top'},h('small',null,u.is_admin?'Остаток админа':'Доступно всего'),h('strong',null,duration(u.remaining_seconds))),h('div',{className:'stats-usage'},h('span',null,u.is_admin?'Личный баланс':paid?'Оплаченные минуты':'Подарочные минуты'),h('b',null,u.is_admin?duration(u.personal_seconds):paid?duration(left)+' / '+duration(paid):duration(gift)+' в подарок')),h('div',{className:'stats-meter',role:'progressbar','aria-label':'Остаток минут','aria-valuemin':0,'aria-valuemax':100,'aria-valuenow':Math.round(pct)},h('span',{style:{width:pct+'%'}})),h('div',{className:'stats-usage'},h('span',null,'Потрачено из платного пакета: ',h('b',null,duration(used))),h('span',null,'Подарочные: ',h('b',null,duration(gift)))),h('small',null,'Всего учтено разговоров: '+duration(u.spoken_seconds)),u.paid_spent_recorded_seconds!=null?h('small',null,'Из платных пакетов за всё время: '+duration(u.paid_spent_recorded_seconds)):null,u.future_paid_seconds>0?h('small',null,'В следующих периодах: '+duration(u.future_paid_seconds)):null),
        h('div',{className:'stats-finance'},h('div',{className:'stats-metric'},h('small',null,'Оплаты за всё время'),h('strong',null,payments.length?payments.map(x=>fmt(x.amount)+' '+(x.currency==='RUB'?'₽':x.currency)).join(' · '):'0 ₽')),h('div',{className:'stats-metric'},h('small',null,'Расход на голос ≈'),h('strong',null,rub(u.voice_cost_rub))),h('div',{className:'stats-metric'},h('small',null,'Расчётный результат проекта'),h('strong',{className:margin==null?'':margin>=0?'pos':'neg'},margin==null?'Нет курса':(margin>0?'+':'')+rub(margin)))),
-       h('div',{className:'stats-source'},I('user',15),h('span',null,b?'Пригласил: '+([b.name,b.username?'@'+b.username:null].filter(Boolean).join(' ')||'Администратор ID '+b.telegram_id):'Не по реферальной ссылке')));
+       h('div',{className:'stats-source'},I('user',15),h('span',null,b?'Пригласил: '+([b.name,b.username?'@'+b.username:null].filter(Boolean).join(' ')||'Администратор ID '+b.telegram_id):'Не по реферальной ссылке')),this.userActions(u));
    };
    return [this.header('Статистика пользователей'),h('section',{className:'content stats-content'},
        h('div',{className:'panel stats-summary'},h('div',null,h('small',null,d?.scope==='all'?'Пользователи проекта':d?.scope==='referrals'?'Твои приглашённые':'Пользователи'),h('strong',null,d?fmt(d.total):'—')),h('span',{className:'stats-emblem'},I('user',23))),
@@ -719,7 +761,7 @@ return class App extends React.Component{
  const head=h('section',{className:'pf-head',style:{'--pf-art':'url("'+homeArt+'")'}},h('header',{className:'pf-header'},I('user',29),h('h1',null,'Профиль'),tools),h('div',{className:'pf-person'},avatar,h('div',{className:'pf-person-copy'},h('h2',null,name),h('p',null,'Вместе с Совёнком',h('br'),a?elapsed+' '+plural(elapsed,['день','дня','дней'])+' ♡':'—'))));
  const percent=a?Math.min(100,Math.round(100*a.remaining_seconds/Math.max(1,a.total_seconds))):0;
  const quota=h('div',{className:'pf-quota actual-quota'},I('mic',17),h('span',{className:'pf-quota-label'},'Осталось'),h('strong',{className:'pf-quota-number'},a?duration(a.remaining_seconds):'—'),h('span',{className:'pf-track',role:'progressbar','aria-valuemin':0,'aria-valuemax':100,'aria-valuenow':percent,'aria-label':'Остаток минут'},h('span',{className:'pf-fill',style:{width:percent+'%'}})),h('span',{className:'pf-percent'},a?percent+'%':'—'));
- const plus=h('button',{className:'pf-plus pf-glass',type:'button',onClick:()=>this.go('plus'),'aria-label':'Пакеты времени'},landscape,h('div',{className:'pf-plus-head'},h('span',{className:'pf-crown'},I('crown',28)),h('div',{className:'pf-plus-title'},h('h2',null,a?.plan_name||'Пакеты времени'),h('p',null,!a?'Загружаем баланс':a.permanent_seconds?'Бессрочно · '+duration(a.permanent_seconds):a.active_until?'Подписка активна до '+new Date(a.active_until).toLocaleDateString('ru-RU'):a.welcome_seconds>0?'Приветственные минуты':'Добавь минуты')),I('next',20)),quota,a?.daily_remaining_seconds!=null?h('small',{className:'pf-quota-label'},'Сегодня доступно: '+duration(a.call_available_seconds)+' (МСК)'):null,a?.future_paid_seconds>0?h('small',{className:'pf-quota-label'},'В следующих периодах: '+duration(a.future_paid_seconds)):null);
+ const plus=h('button',{className:'pf-plus pf-glass',type:'button',onClick:()=>this.go('plus'),'aria-label':'Пакеты времени'},landscape,h('div',{className:'pf-plus-head'},h('span',{className:'pf-crown'},I('crown',28)),h('div',{className:'pf-plus-title'},h('h2',null,a?.admin_limit_seconds?'Лимит админа':a?.plan_name||'Пакеты времени'),h('p',null,!a?'Загружаем баланс':a.admin_limit_seconds?'Личный баланс · '+duration(a.personal_seconds):a.permanent_seconds?'Бессрочно · '+duration(a.permanent_seconds):a.active_until?'Подписка активна до '+new Date(a.active_until).toLocaleDateString('ru-RU'):a.gift_seconds?'Подарочные минуты':a.welcome_seconds>0?'Приветственные минуты':'Добавь минуты')),I('next',20)),quota,a?.daily_remaining_seconds!=null?h('small',{className:'pf-quota-label'},'Сегодня доступно: '+duration(a.call_available_seconds)+' (МСК)'):null,a?.future_paid_seconds>0?h('small',{className:'pf-quota-label'},'В следующих периодах: '+duration(a.future_paid_seconds)):null);
  const statCards=h('div',{className:'pf-stats'},...stats.map(([icon,value,label])=>h('div',{key:icon,className:'pf-stat pf-glass'},I(icon,22),h('strong',null,value),h('small',null,label))));
  const menu=h('div',{className:'pf-menu'},...rows.map(([icon,title,sub,fn,art])=>h('button',{key:icon,type:'button',className:'pf-row pf-glass',onClick:fn},h('span',{className:'pf-row-icon'},icon==='wave'||icon==='headset'?artGlyph(icon,28):I(icon,25)),h('span',{className:'pf-row-copy'},h('strong',null,title),h('small',null,sub)),h('span',{className:'pf-row-art '+(art==='owl'?'owl':art==='brain'||art==='bubble'?'purple':'')},art==='owl'?photo('krish-call'):art==='lock'?I('lock',28):artGlyph(art,29)),I('next',17))));
  return [h('div',{className:'pf-bg',style:{'--pf-art':'url("'+homeArt+'")'},'aria-hidden':true}),h('div',{className:'pf-main'},head,plus,statCards,s.adminMode==='live'?h('button',{className:'pf-row pf-glass adm-entry',type:'button',onClick:()=>this.go('admin')},h('span',{className:'pf-row-icon'},I('crown',25)),h('span',{className:'pf-row-copy'},h('strong',null,'Админ-Панель'),h('small',null,s.adminMode==='live'?'Рефералы, выручка и рейтинг':s.adminMode==='preview'?'Предпросмотр · подключение к боту':'Проверить подключение')),h('span',{className:'pf-row-art purple'},I('bars',28)),I('next',17)):null,menu,s.accountError?h('p',{className:'pf-note'},s.accountError):null),this.nav()];
