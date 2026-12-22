@@ -111,6 +111,61 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(other,instructions)
                 self.assertNotIn("private-trait",instructions)
 
+    async def test_chat_voice_shared_background(self):
+        from fastapi import BackgroundTasks
+        from app.miniapp import continuity, topics
+        from app.database.session import AsyncSessionLocal
+        from app.users.service import get_user_by_telegram_id
+        a = api.AuthRequest(init_data=self.auth)
+        b = api.AuthRequest(init_data=signed(self.uid+1))
+        result = '{"notes":[{"topic":"фотография","summary":"Осваивает макросъёмку","next_step":"Выбрать объектив"}]}'
+        with patch.object(api,"chat_provider",return_value="yandex"), patch.object(
+            continuity.ai,"chat_provider",return_value="yandex"), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Интересно!")) as reply, patch.object(
+            continuity.ai,"ask_ai",new=AsyncMock(return_value=result)) as extract:
+            tasks = BackgroundTasks()
+            await api.chat(api.TextRequest(init_data=a.init_data,text="Я учусь снимать цветы очень крупно",
+                history=[{"who":"me","text":"untrusted-history"}]),Response(),tasks)
+            await tasks()
+            self.assertNotIn("untrusted-history",extract.await_args.args[0])
+            rows = (await api.memory_list(a,Response()))["summaries"]
+            self.assertIn("макросъёмку",topics.recent_context(topics.background(rows)))
+            self.assertEqual((await api.memory_list(b,Response()))["summaries"],[])
+            await api.chat(api.TextRequest(init_data=b.init_data,text="Продолжим?"),Response())
+            self.assertNotIn("макросъёмку",reply.await_args.args[1])
+            async with AsyncSessionLocal() as db:
+                user = await get_user_by_telegram_id(db,self.uid)
+            voice = continuity.VoiceBuffer(user.id,0)
+            voice.add("Мне удалось купить подходящий объектив")
+            extract.return_value = result.replace("Осваивает макросъёмку","Купил объектив").replace("Выбрать объектив","")
+            await voice.close()
+            with patch.object(api,"admin_access",new=AsyncMock(return_value=True)):
+                await api.chat(api.TextRequest(init_data=a.init_data,text="Продолжим?"),Response())
+            self.assertIn("Купил объектив",reply.await_args.args[1])
+            self.assertNotIn("Выбрать объектив",reply.await_args.args[1])
+            await api.clear(a,Response())
+            await voice.close()
+            await continuity.checkpoint(user.id,0,"yandex",["Снова рассказываю про фотоаппарат"],continuity.datetime.utcnow())
+            self.assertEqual(extract.await_count,2)
+
+    async def test_revocation_during_summary(self):
+        from app.miniapp import continuity
+        from fastapi import BackgroundTasks
+        tasks = BackgroundTasks()
+        async def late_output(*args, **kwargs):
+            await api.clear(api.AuthRequest(init_data=self.auth),Response())
+            await api.memory_consent(api.MemoryConsentRequest(init_data=self.auth,
+                enabled=True,include_topics=True),Response())
+            return '{"notes":[{"topic":"учёба","summary":"Готовится к экзамену","next_step":""}]}'
+        with patch.object(api,"chat_provider",return_value="yandex"), patch.object(
+            continuity.ai,"chat_provider",return_value="yandex"), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Удачи!")), patch.object(
+            continuity.ai,"ask_ai",side_effect=late_output) as extract:
+            await api.chat(api.TextRequest(init_data=self.auth,text="Я готовлюсь к экзамену по физике"),Response(),tasks)
+            await tasks()
+            extract.assert_awaited_once()
+            self.assertEqual((await api.memory_list(api.AuthRequest(init_data=self.auth),Response()))["summaries"],[])
+
     async def test_reply_ledger(self):
         import asyncio
         from fastapi import HTTPException

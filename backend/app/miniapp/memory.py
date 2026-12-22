@@ -103,7 +103,7 @@ async def summaries(db, user_id, limit=topics.LIMIT):
              "date": r.updated_at.isoformat()+"Z"} for r in rows]
 
 
-async def topic_action(user_id, revision, call_id, action, args):
+async def topic_action(user_id, revision, call_id, action, args, *, observed_at=None):
     async with AsyncSessionLocal() as db:
         await lock_user(db, user_id)
         consent = await settings(db, user_id)
@@ -113,13 +113,19 @@ async def topic_action(user_id, revision, call_id, action, args):
             return {"matches": topics.search(await summaries(db, user_id), args["query"])}
         if action != topics.SAVE:
             return {"saved": False}
+        if observed_at:
+            last = await db.scalar(select(VoiceTopic).where(VoiceTopic.user_id == user_id,
+                VoiceTopic.topic == args["topic"]).order_by(VoiceTopic.updated_at.desc()).limit(1))
+            if last and (last.updated_at >= observed_at or (
+                    last.summary == args["summary"] and last.next_step == args["next_step"])):
+                return {"saved": False}
         key = (user_id, call_id, args["topic"])
         row = await db.get(VoiceTopic, key)
         if row is None:
             row = VoiceTopic(user_id=user_id, call_id=call_id, topic=args["topic"])
             db.add(row)
         row.summary, row.next_step = args["summary"], args["next_step"]
-        row.updated_at = datetime.utcnow()
+        row.updated_at = observed_at or datetime.utcnow()
         await db.flush()
         expired = (await db.scalars(select(VoiceTopic).where(VoiceTopic.user_id == user_id)
             .order_by(VoiceTopic.updated_at.desc()).offset(topics.LIMIT))).all()

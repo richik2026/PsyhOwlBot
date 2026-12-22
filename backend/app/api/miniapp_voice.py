@@ -19,7 +19,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
 from app.miniapp.ai import INSTRUCTIONS
 from app.miniapp.memory import snapshot, remember_from_voice, summaries, topic_action
-from app.miniapp import topics, safety
+from app.miniapp import topics, safety, continuity
 from app.miniapp.memory_rules import memory_context, memory_tool, parse_tool_call, tool_output
 from app.miniapp.voice_ledger import claim, reserve, finish
 
@@ -54,6 +54,7 @@ async def voice(socket: WebSocket):
         return
     await socket.accept()
     uid = call_id = user_id = None
+    buffer = None
     free = paid = 0
     generation = None
     block_start = 0.0
@@ -94,10 +95,12 @@ async def voice(socket: WebSocket):
             style = await get_style(db)
             address = await addressing(db, user)
             memory = await snapshot(db, user_id)
-            topic_context = topics.recent_context(await summaries(db, user_id, 15)) if memory.get("topics") else ""
+            topic_context = topics.recent_context(topics.background(await summaries(db, user_id))) if memory.get("topics") else ""
             await db.commit()
         stage = "claim"
         call_id = await claim(user_id)
+        if provider == "yandex" and memory.get("topics"):
+            buffer = continuity.VoiceBuffer(user_id, memory["revision"])
         safety_mode = False
         elapsed = 0
         remaining = 0
@@ -231,6 +234,8 @@ async def voice(socket: WebSocket):
                         if msg.type != aiohttp.WSMsgType.TEXT: break
                         evt = json.loads(msg.data)
                         kind = evt.get("type")
+                        if buffer and kind == "conversation.item.input_audio_transcription.completed":
+                            buffer.add(evt.get("transcript"))
                         if not safety_mode and safety.voice_signal(evt):
                             safety_mode = True
                             await forward_budgeted_audio(ready, socket.send_json,
@@ -280,7 +285,7 @@ async def voice(socket: WebSocket):
                                     for call_id, fact in calls.items():
                                         seen_calls.add(call_id)
                                         result = {"saved": False}
-                                        if fact and not safety_mode:
+                                        if fact and not safety_mode and (fact[0] == topics.FIND or not buffer or not buffer.disabled):
                                             try:
                                                 if fact[0] in (topics.SAVE, topics.FIND):
                                                     result = await asyncio.wait_for(topic_action(
@@ -356,7 +361,7 @@ async def voice(socket: WebSocket):
                 await control({"type":"renewing"})
                 async with AsyncSessionLocal() as db:
                     memory = await snapshot(db, user_id)
-                    topic_context = topics.recent_context(await summaries(db, user_id, 15)) if memory.get("topics") else ""
+                    topic_context = topics.recent_context(topics.background(await summaries(db, user_id))) if memory.get("topics") else ""
     except HTTPException as exc:
         reason = "exhausted" if exc.status_code == 402 else ("period_limit" if exc.status_code==429 else "unavailable")
         try: await control({"type":"error","message":exc.detail,"reason":reason})
@@ -391,3 +396,5 @@ async def voice(socket: WebSocket):
             await socket.close()
         except Exception:
             pass
+        if buffer:
+            await buffer.close()
