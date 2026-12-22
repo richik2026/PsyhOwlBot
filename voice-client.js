@@ -55,6 +55,7 @@ class KrishVoice {
             }
             this.ready=true;clearTimeout(this.timeout);this.cb.balance(data);
           }else if(data.type==='interrupt')this.stopAudio();
+          else if(data.type==='safety')this.cb.safety?.();
           else if(data.type==='error'){this.cb.error(data.message);this.finish(data.reason||'error')}
           else if(data.type==='ended')this.finish(data.reason);
           else if(data.type==='listening'&&!this.audioSources.size)this.cb.listening();
