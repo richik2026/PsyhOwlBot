@@ -21,7 +21,7 @@ class FinancialTests(unittest.TestCase):
     def test_rates_and_invalid_settings(self):
         with patch.dict(os.environ, {"OPENAI_REALTIME_MODEL":"gpt-realtime-mini",
                 "ADMIN_VOICE_RUB_PER_MIN":"NaN", "ADMIN_PAYMENT_FEE_PERCENT":"120"}):
-            self.assertEqual(pricing(), (Decimal("2.5"), Decimal("10")))
+            self.assertEqual(pricing(), (Decimal("6"), Decimal("10")))
 
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
@@ -85,13 +85,38 @@ class AdminReferralTests(unittest.IsolatedAsyncioTestCase):
             own=await users(uid)
             self.assertEqual(own["scope"],"referrals")
             self.assertEqual(own["total"],1)
+            self.assertEqual(own["totals"]["estimated_margin_rub"],"299.10")
+            self.assertEqual(own["totals"]["user_count"],1)
+            self.assertEqual(own["totals"]["payer_count"],1)
+            self.assertEqual(own["totals"]["spoken_seconds"],600)
             item=own["users"][0]
             self.assertEqual(item["paid_remaining_seconds"],3000)
             self.assertEqual(item["paid_used_seconds"],600)
             self.assertEqual(item["estimated_margin_rub"],"299.10")
             self.assertEqual(item["referrer"]["telegram_id"],str(uid))
             self.assertEqual((await users(uid+1))["total"],0)
+            async with AsyncSessionLocal() as db:
+                db.add_all([Sale(user_id=user.id,amount=200,currency="rub"),
+                            Sale(user_id=user.id,amount=-100,currency="RUB"),
+                            VoiceCall(id=str(uuid4()),user_id=user.id,started_at=now,seconds=30,
+                                      lease_until=now,ended_at=now)])
+                await db.commit()
+            filtered=await api.users(api.StatsRequest(init_data=signed(uid),q="nothing"+prefix), Response())
+            self.assertEqual(filtered["total"],0)
+            t=filtered["totals"]
+            self.assertEqual(t["currencies"],[dict(currency="RUB",gross="599.00",refunds="100.00",net="499.00")])
+            self.assertEqual((t["payment_count"],t["payer_count"],t["refund_count"]),(2,1,1))
+            self.assertEqual((t["call_count"],t["caller_count"],t["spoken_seconds"]),(2,1,630))
+            self.assertEqual(t["estimated_margin_rub"],"386.10")
+            self.assertEqual(t["estimated_fee_rub"],"49.90")
+            async with AsyncSessionLocal() as db:
+                db.add(Sale(user_id=user.id,amount=10,currency="XTR"))
+                await db.commit()
+            self.assertIsNone((await users(uid))["totals"]["estimated_margin_rub"])
+            self.assertEqual((await users(uid+1))["totals"]["payment_count"],0)
             all_users=await users(MAIN_ADMIN_TELEGRAM_ID)
+            self.assertGreaterEqual(all_users["totals"]["user_count"],3)
+            self.assertGreaterEqual(all_users["totals"]["spoken_seconds"],630)
             self.assertEqual(all_users["scope"],"all")
             organic=next(u for u in all_users["users"] if u["telegram_id"]==str(uid+3))
             self.assertIsNone(organic["referrer"])

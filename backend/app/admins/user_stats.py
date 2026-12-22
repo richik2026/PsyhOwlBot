@@ -9,7 +9,6 @@ from app.users.models import User
 from app.subscriptions.models import Subscription
 from app.sales.models import Sale
 from app.miniapp.models import VoiceCall
-from app.miniapp.voice_profile import realtime_model
 from app.miniapp.entitlements import balances, active_admin_ids
 from app.payments.tribute.models import PaidPackage, TributePurchase
 
@@ -26,8 +25,7 @@ def finite_setting(key, default, upper):
 
 def pricing():
     # Rates are intentionally estimates, not provider invoice costs. Change from Timeweb if desired.
-    model = realtime_model()
-    rate = finite_setting('ADMIN_VOICE_RUB_PER_MIN', '2.5' if 'mini' in model else '6', Decimal('10000'))
+    rate = finite_setting('ADMIN_VOICE_RUB_PER_MIN', '6', Decimal('10000'))
     fee = finite_setting('ADMIN_PAYMENT_FEE_PERCENT', '10', Decimal('100'))
     return rate, fee
 
@@ -46,8 +44,46 @@ def financial_summary(seconds, revenues, rate, fee):
             'payments': [{'currency':k, 'amount':money(v)} for k,v in sorted(revenues.items())]}
 
 
+async def business_totals(session, scope, rate, fee):
+    """Aggregate independent ledgers before applying user search or pagination."""
+    users = await session.scalar(select(func.count(User.id)).where(*scope))
+    seconds, calls, callers = (await session.execute(
+        select(func.coalesce(func.sum(VoiceCall.seconds), 0), func.count(VoiceCall.id),
+               func.count(func.distinct(VoiceCall.user_id)))
+        .select_from(VoiceCall).join(User, User.id == VoiceCall.user_id)
+        .where(*scope, VoiceCall.seconds > 0))).one()
+    currency = func.upper(Sale.currency)
+    sales = select(currency.label("currency"), Sale.user_id.label("buyer"),
+                   Sale.amount.label("amount")).join(User, User.id == Sale.user_id).where(*scope).subquery()
+    amount = sales.c.amount
+    paid = amount > 0
+    payers = await session.scalar(select(func.count(func.distinct(sales.c.buyer))).where(paid))
+    rows = await session.execute(select(sales.c.currency, func.sum(amount).filter(paid),
+        func.sum(amount).filter(amount < 0), func.count().filter(paid),
+        func.count().filter(amount < 0)).group_by(sales.c.currency).order_by(sales.c.currency))
+    breakdown = []
+    revenues = {}
+    payments = refunds = 0
+    for unit, gross, negative, count, returned in rows:
+        gross, negative = Decimal(gross or 0), Decimal(negative or 0)
+        unit = unit or "UNKNOWN"
+        revenues[unit] = gross + negative
+        payments += count
+        refunds += returned
+        breakdown.append({"currency": unit, "gross": money(gross), "refunds": money(-negative if negative else 0),
+                          "net": money(gross + negative)})
+    financials = financial_summary(int(seconds), revenues, rate, fee)
+    commission = revenues.get("RUB", Decimal(0)) * fee / 100
+    return {**financials, "user_count": users, "payer_count": payers,
+            "payment_count": payments, "refund_count": refunds, "currencies": breakdown,
+            "spoken_seconds": int(seconds), "call_count": calls, "caller_count": callers,
+            "estimated_fee_rub": money(commission) if financials["estimated_margin_rub"] is not None else None}
+
+
 async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset: int, limit: int):
     scope = [] if owner else [User.referrer_admin_id == admin.id]
+    rate, fee = pricing()
+    totals = await business_totals(session, scope, rate, fee)
     query = q.strip().lstrip('@')
     if query:
         scope.append(or_(func.lower(User.first_name).contains(query.lower(), autoescape=True),
@@ -71,7 +107,6 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
                 .where(Sale.user_id.in_(ids)).group_by(Sale.user_id, Sale.currency))).all():
             currency = (currency or 'UNKNOWN').upper()
             revenues[uid][currency] = revenues[uid].get(currency, Decimal(0)) + Decimal(amount or 0)
-    rate, fee = pricing()
     now = datetime.utcnow()
     package_map = {uid:[] for uid in ids}
     lifetime_usage = {}
@@ -107,5 +142,5 @@ async def user_statistics(session, admin: Admin, *, owner: bool, q: str, offset:
             'paid_spent_recorded_seconds':int(lifetime_usage.get(user.id,0))+(max(0,sub.used_seconds) if sub else 0),
             'referrer':{'telegram_id':str(admin_tg), 'name':admin_name, 'username':admin_tag} if admin_tg is not None else None,
             **financial_summary(spent, revenues[user.id], rate, fee)})
-    return {'can_manage':owner, 'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
+    return {'totals':totals, 'can_manage':owner, 'users':users, 'total':total, 'offset':offset, 'limit':limit, 'scope':'all' if owner else 'referrals',
             'estimated_rub_per_minute':money(rate),'estimated_fee_percent':money(fee)}
