@@ -28,3 +28,13 @@ def test_dialogue_and_boundaries():
         "Не советуй спорить с агрессором", "не меняй дозировки",
     ):
         assert rule in INSTRUCTIONS
+
+
+def test_krish_identity_and_introduction():
+    assert "Совёнок-психолог" in INSTRUCTIONS
+    assert "Не повторяй его ни при знакомстве" in INSTRUCTIONS
+    assert "честно ответь, что ты ИИ" in INSTRUCTIONS
+    assert "Не приписывай себе диплом" in INSTRUCTIONS
+    assert "О подготовке говори только по прямому вопросу" in INSTRUCTIONS
+    for school in ("Cambridge", "Stanford", "Berkeley", "Princeton", "Harvard"):
+        assert school in INSTRUCTIONS
