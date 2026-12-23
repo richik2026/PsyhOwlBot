@@ -1,6 +1,7 @@
 """Tropical apparent geocentric positions, equal houses and a symbolic BodyGraph."""
 from datetime import date, datetime, timezone
 import json
+import os
 from functools import lru_cache
 from math import atan2, cos, degrees, radians, sin, tan, sqrt
 from threading import Lock
@@ -295,7 +296,15 @@ def natal(t, birth, lat, lon):
                                house=house(chiron), retro=coords[3]<0)
     except swe.Error:
         unavailable["Хирон"] = "Необходим файл эфемерид Хирона для даты рождения."
-    unavailable["Селена"] = "Не выбрана методика расчёта условной точки."
+    # Selena is a conventional point, not an observed astronomical body.
+    # Explicitly configurable epoch and longitude; default convention is
+    # zero Aries at J2000, with a seven-Julian-year uniform cycle.
+    selena_epoch = float(os.getenv("SELENA_EPOCH_JD", "2451545.0"))
+    selena_origin = float(os.getenv("SELENA_EPOCH_LONGITUDE", "0"))
+    selena = (selena_origin + (jd-selena_epoch)*360/(7*365.25))%360
+    points["Селена"] = dict(lon=selena, sign=zodiac(selena), house=house(selena),
+                            retro=False, method="uniform_7_julian_years",
+                            epoch_jd=selena_epoch, epoch_longitude=selena_origin)
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
     aspects = []
