@@ -14,8 +14,10 @@ function makeBirthChart(React){
      const a=i*30-n.asc;
      line(point(a,125),point(a,151));
      text(point(a+15,138),String.fromCodePoint(0x2648+i)+'\uFE0E',17);
-     line(point(i*30,62),point(i*30,125));
-     text(point(i*30+15,71),i+1,10);
+     const cusp=n.houses_lon?n.houses_lon[i]-n.asc:i*30;
+     const next=n.houses_lon?n.houses_lon[(i+1)%12]-n.asc:(i+1)*30;
+     line(point(cusp,62),point(cusp,125));
+     text(point(cusp+((next-cusp+360)%360)/2,71),i+1,10);
    }
    const pos=name=>n.points[name].lon-n.asc;
    for(const [a,kind,b] of n.aspects){
@@ -30,7 +32,7 @@ function makeBirthChart(React){
      for(let j=0;j<36;j++){
        const xy=point(angle+(j%2?1:-1)*Math.floor((j+1)/2)*5, j%2?113:95);
        if(labels.every(([a,b])=>Math.hypot(a-xy[0],b-xy[1])>15)){
-         labels.push(xy);line([x,y],xy);text(xy,(['☉','☊','☋','☽','☿','♀','♂','♃','♄','♅','♆','♇','⊗','⚸'][i]||name.slice(0,2)),15,'#fff5d8');break;
+         labels.push(xy);line([x,y],xy);text(xy,(['☉','☊','☋','☽','☿','♀','♂','♃','♄','♅','♆','♇','⊗','⚸','Vx'][i]||name.slice(0,2)),15,'#fff5d8');break;
        }
      }
    });
@@ -84,7 +86,7 @@ function makeBirthChart(React){
      group('Планеты и узлы',Object.entries(n.points).map(([k,v])=>planetDetail(k,v,n)),true),
      group('Углы и дома',[...Object.entries(n.angles).map(([k,v])=>row(k,v)),...n.houses.map((v,i)=>explain('Дом '+(i+1),v,'В астрологической традиции этот дом связан со сферой «'+areas[i]+'». Знак на его границе символически описывает подход к этой сфере. Рассмотри реальные обстоятельства, привычки и доступные ресурсы; положение дома не предсказывает события.'))]),
      group('Основные аспекты',n.aspects.map(([a,t,b,orb])=>explain(a+' · '+b,t+' '+arcseconds(orb),'В астрологической традиции '+t+' означает '+(aspectThemes[t]||'связь тем')+'. Здесь сопоставляются '+(themes[a]||a)+' и '+(themes[b]||b)+'. Орбис показывает отклонение от точного угла, а не вероятность события. Подумай, как эти темы сочетаются в конкретных ситуациях.'))),
-     h('small',null,'Тропический зодиак · равные дома от ASC · истинные лунные узлы. ℞ обозначает ретроградность. Для аспектов указан орбис.')];
+     h('small',null,'Тропический зодиак · '+(n.house_system==='placidus'?'Плацидус':'равные дома от ASC')+' · истинные лунные узлы. ℞ обозначает ретроградность. Для аспектов указан орбис.')];
  }
  function design(d){
    return [h('div',{className:'panel'},h('h3',null,d.type+' · '+d.profile),graph(d),h('small',null,'Золотом отмечены определённые центры и их связи.'),
