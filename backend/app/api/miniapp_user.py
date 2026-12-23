@@ -1,7 +1,7 @@
 """Signed Telegram Mini App endpoints. All user data scoped to authenticated ID."""
 import asyncio
 import hashlib
-from app.miniapp import chat_quota, safety, continuity
+from app.miniapp import chat_quota, safety, continuity, birth_chart
 import json
 import os
 from datetime import datetime, date, timezone
@@ -19,7 +19,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.entitlements import admin_access
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
-from app.miniapp.ai import ask_ai, INSTRUCTIONS, SYMBOLIC_MODE, address_context, chat_provider, display_name, greeting
+from app.miniapp.ai import ask_ai, INSTRUCTIONS, SYMBOLIC_MODE, chart_context, address_context, chat_provider, display_name, greeting
 from app.miniapp.memory import settings as memory_settings, snapshot, change_consent, edit_fact, remember, summaries
 from app.miniapp.memory_rules import clean_fact
 from app.miniapp import topics
@@ -101,7 +101,7 @@ def pref_data(row):
 
 async def addressing(session, user):
     prefs = pref_data(await get_pref(session, user.id))
-    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"]
+    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"], prefs.get("chart")
 
 
 async def get_voice_provider(session):
@@ -247,7 +247,7 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
             await rate_limit(session, user.id, "last_chat_at", 1)
         instructions = INSTRUCTIONS + "\nСейчас вы переписываетесь. Сохраняй разговорный стиль, не упоминай микрофон и озвучку.\n" + address_context(name, None)
     if prefs["symbolic"] and not focused:
-        instructions += SYMBOLIC_MODE
+        instructions += SYMBOLIC_MODE + chart_context(prefs.get("chart"))
     if focused:
         instructions += "\n" + safety.FOCUS
     elif state["enabled"]:
@@ -328,6 +328,60 @@ async def memory_delete(payload: MemoryDeleteRequest, response: Response):
             raise HTTPException(404, "Воспоминание не найдено")
         await session.commit()
         return await snapshot(session, user.id)
+
+class CityQuery(AuthRequest):
+    query: str = Field(min_length=2, max_length=80)
+
+
+class ChartRequest(AuthRequest):
+    day: str = Field(max_length=10)
+    clock: str = Field(max_length=5)
+    lat: float = Field(gt=-90, lt=90)
+    lon: float = Field(ge=-180, le=180)
+    zone: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_+/-]+$")
+    fold: Literal[0, 1] | None = None
+
+
+@router.post("/birth-cities")
+async def birth_cities(payload: CityQuery, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    authenticate(payload.init_data)
+    return {"cities": await asyncio.to_thread(birth_chart.search_city, payload.query)}
+
+
+async def store_chart(payload, response, result):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        await lock_user(session, user.id)
+        pref = await get_pref(session, user.id)
+        data = pref_data(pref)
+        if result is None:
+            data.pop("chart", None)
+        elif not data["symbolic"]:
+            raise HTTPException(409, "Сначала включи режим на главной странице.")
+        else:
+            data["chart"] = result
+        if pref:
+            pref.data = json.dumps(data, ensure_ascii=False)
+        await session.commit()
+        return {"chart": result}
+
+
+@router.post("/birth-chart")
+async def calculate_chart(payload: ChartRequest, response: Response):
+    authenticate(payload.init_data)
+    try:
+        result = await asyncio.to_thread(birth_chart.calculate, payload.day, payload.clock,
+                                         payload.zone, payload.lat, payload.lon, payload.fold)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return await store_chart(payload, response, result)
+
+
+@router.post("/birth-chart/delete")
+async def delete_chart(payload: AuthRequest, response: Response):
+    return await store_chart(payload, response, None)
+
 
 @router.post("/preferences")
 async def preferences(payload: PrefRequest, response: Response):

@@ -10,3 +10,6 @@ aiohttp-socks
 
 websockets>=13
 tzdata
+
+astronomy-engine==2.1.19
+geonamescache==3.0.0

@@ -17,7 +17,7 @@ from app.miniapp.voice_provider import connection, voice_available, owner_error
 from app.miniapp.voice_audio import forward_budgeted_audio, PCMRateBridge, client_pcm_rate, valid_pcm_chunk
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import authenticate, registered_user
-from app.miniapp.ai import INSTRUCTIONS, SYMBOLIC_MODE
+from app.miniapp.ai import INSTRUCTIONS, SYMBOLIC_MODE, chart_context
 from app.miniapp.memory import snapshot, remember_from_voice, summaries, topic_action
 from app.miniapp import topics, safety, continuity
 from app.miniapp.memory_rules import memory_context, memory_tool, parse_tool_call, tool_output
@@ -93,7 +93,7 @@ async def voice(socket: WebSocket):
             user = await registered_user(db, uid, info)
             user_id = user.id
             style = await get_style(db)
-            address, symbolic = await addressing(db, user)
+            address, symbolic, chart = await addressing(db, user)
             memory = await snapshot(db, user_id)
             topic_context = topics.recent_context(topics.background(await summaries(db, user_id))) if memory.get("topics") else ""
             await db.commit()
@@ -113,7 +113,7 @@ async def voice(socket: WebSocket):
             # changing their voice, turn detection or prompt ID.
             context = (INSTRUCTIONS + "\n" if provider == "yandex" else "") + address
             if symbolic and not safety_mode:
-                context += SYMBOLIC_MODE
+                context += SYMBOLIC_MODE + chart_context(chart)
             if safety_mode:
                 context += "\n" + safety.FOCUS
             elif memory["enabled"]:

@@ -1,0 +1,196 @@
+"""Tropical apparent geocentric positions, equal houses and a symbolic BodyGraph."""
+from datetime import datetime, timezone
+from functools import lru_cache
+from math import atan2, cos, degrees, radians, sin, tan
+from threading import Lock
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import astronomy as astro
+import geonamescache
+
+SIGNS = "Овен Телец Близнецы Рак Лев Дева Весы Скорпион Стрелец Козерог Водолей Рыбы".split()
+BODIES = ("Солнце", "Земля", "Северный узел", "Южный узел", "Луна", "Меркурий", "Венера",
+          "Марс", "Юпитер", "Сатурн", "Уран", "Нептун", "Плутон")
+PLANETS = [getattr(astro.Body, b) for b in "Mercury Venus Mars Jupiter Saturn Uranus Neptune Pluto".split()]
+WHEEL = (41,19,13,49,30,55,37,63,22,36,25,17,21,51,42,3,27,24,2,23,8,20,16,35,
+         45,12,15,52,39,53,62,56,31,33,7,4,29,59,40,64,47,6,46,18,48,57,32,50,
+         28,44,1,43,14,34,9,5,26,11,10,58,38,54,61,60)
+CENTERS = {
+    "Голова": (64,61,63), "Аджна": (47,24,4,17,43,11),
+    "Горло": (62,23,56,16,20,31,8,33,45,12,35), "Джи": (1,2,7,10,13,15,25,46),
+    "Эго": (21,26,40,51), "Селезёнка": (48,57,44,50,32,28,18),
+    "Солнечное сплетение": (36,22,37,6,49,55,30), "Сакрал": (5,14,29,34,27,59,42,3,9),
+    "Корень": (53,60,52,54,38,58,19,39,41)}
+CENTER = {gate: name for name, gates in CENTERS.items() for gate in gates}
+CHANNELS = ((64,47),(61,24),(63,4),(17,62),(43,23),(11,56),(16,48),(20,57),(20,10),
+            (20,34),(31,7),(8,1),(33,13),(45,21),(12,22),(35,36),(10,57),(10,34),
+            (25,51),(15,5),(2,14),(46,29),(26,44),(40,37),(57,34),(50,27),(32,54),
+            (28,38),(18,58),(59,6),(49,19),(55,39),(30,41),(42,53),(3,60),(9,52))
+_lock = Lock()
+
+
+def norm(text):
+    return text.casefold().strip().replace("ё", "е")
+
+
+@lru_cache(maxsize=1)
+def cities():
+    # Keep one local gazetteer, never a cache of user queries or birth details.
+    return geonamescache.GeonamesCache().get_cities()
+
+
+def search_city(query):
+    key = norm(query)
+    if len(key) < 2:
+        return []
+    with _lock:
+        rows = cities()
+    hits = []
+    for city in rows.values():
+        names = [city["name"], *city["alternatenames"]]
+        match = next((name for name in names if norm(name).startswith(key)), None)
+        if match:
+            hits.append((norm(match) != key, -city["population"], city["geonameid"], match, city))
+    return [dict(id=i, name=label, country=c["countrycode"], zone=c["timezone"],
+                 lat=c["latitude"], lon=c["longitude"]) for _, _, i, label, c in sorted(hits)[:10]]
+
+
+def resolve_time(day, clock, zone, fold=None):
+    try:
+        local = datetime.strptime(day+" "+clock, "%Y-%m-%d %H:%M")
+        tz = ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise ValueError("Проверь дату, время и часовой пояс.") from None
+    options = []
+    for flag in (0, 1):
+        instant = local.replace(tzinfo=tz, fold=flag).astimezone(timezone.utc)
+        if instant.astimezone(tz).replace(tzinfo=None) == local and instant not in options:
+            options.append(instant)
+    if not options:
+        raise ValueError("При переводе часов это время пропустили. Уточни время рождения.")
+    if len(options) == 2 and fold is None:
+        raise ValueError("Это время повторялось дважды. Выбери первый или второй вариант.")
+    utc = options[fold or 0] if len(options) == 2 else options[0]
+    if local.year < 1900 or utc > datetime.now(timezone.utc):
+        raise ValueError("Укажи дату с 1900 года и не позднее текущего момента.")
+    return astro.Time.Make(utc.year, utc.month, utc.day, utc.hour, utc.minute, 0)
+
+
+def longitude(body, t):
+    return astro.Ecliptic(astro.GeoVector(body, t, True)).elon
+
+
+def positions(t):
+    sun = longitude(astro.Body.Sun, t)
+    # Ascending node of the instantaneous lunar orbit in the true ecliptic of date.
+    m = astro.RotateState(astro.Rotation_EQJ_ECT(t), astro.GeoMoonState(t))
+    node = degrees(atan2(m.y*m.vz-m.z*m.vy, m.x*m.vz-m.z*m.vx)) % 360
+    return [sun, (sun+180)%360, node, (node+180)%360, astro.EclipticGeoMoon(t).lon,
+            *(longitude(body,t) for body in PLANETS)]
+
+
+def design_time(t, sun):
+    lo, hi = t.ut-95, t.ut-82
+    for _ in range(25):
+        mid = (lo+hi)/2
+        if (sun-longitude(astro.Body.Sun, astro.Time(mid))) % 360 > 88:
+            lo = mid
+        else:
+            hi = mid
+    return astro.Time((lo+hi)/2)
+
+
+def activation(lon):
+    step = int(((lon-302) % 360)*384/360) % 384
+    return WHEEL[step//6], step%6+1
+
+
+def definition(gates):
+    pairs = [(a,b) for a,b in CHANNELS if a in gates and b in gates]
+    groups = []
+    for a,b in pairs:
+        linked = {CENTER[a],CENTER[b]}
+        for group in groups[:]:
+            if linked & group:
+                linked.update(group)
+                groups.remove(group)
+        groups.append(linked)
+    defined = set().union(*groups)
+    throat = next((g for g in groups if "Горло" in g), set())
+    motor = bool(throat & {"Корень","Эго","Сакрал","Солнечное сплетение"})
+    if "Сакрал" in defined:
+        kind = "Манифестирующий генератор" if motor else "Генератор"
+        strategy = "Ждать отклика"
+    elif motor:
+        kind, strategy = "Манифестор", "Информировать перед действием"
+    elif defined:
+        kind, strategy = "Проектор", "Ждать признания и приглашения"
+    else:
+        kind, strategy = "Рефлектор", "Наблюдать в течение лунного цикла"
+    authority = next((value for name,value in [
+        ("Солнечное сплетение","Эмоциональный"), ("Сакрал","Сакральный"),
+        ("Селезёнка","Селезёночный"), ("Эго","Эго-манифестируемый" if motor else "Эго-проецируемый"),
+        ("Джи","Самопроецируемый")] if name in defined), "Окружение" if defined else "Лунный")
+    return dict(type=kind, strategy=strategy, authority=authority,
+                definition=["Нет","Цельная","Двойная","Тройная","Четверная"][len(groups)],
+                centers={name:[g for g in gs if g in gates] for name,gs in CENTERS.items()},
+                defined=[name for name in CENTERS if name in defined],
+                channels=[[a,b,CENTER[a],CENTER[b]] for a,b in pairs])
+
+
+def bodygraph(birth, design):
+    rows = [[name, list(activation(p)), list(activation(d))] for name,p,d in zip(BODIES,birth,design)]
+    result = definition({gate for _,p,d in rows for gate,line in (p,d)})
+    result.update(profile=f"{rows[0][1][1]}/{rows[0][2][1]}", activations=rows)
+    return result
+
+
+def angles(t, lat, lon):
+    theta = radians((astro.SiderealTime(t)*15+lon)%360)
+    rot = astro.Rotation_EQD_ECT(t).rot
+    x, y = -sin(theta)*rot[1][1]-tan(radians(lat))*rot[2][1], cos(theta)
+    if abs(x)+abs(y) < 1e-10:
+        raise ValueError("Для этих координат асцендент не определён.")
+    asc = degrees(atan2(y,x))%360
+    if -sin(theta)*x + cos(theta)*rot[1][1]*y < 0:
+        asc = (asc+180)%360
+    return asc, degrees(atan2(sin(theta),cos(theta)*rot[1][1]))%360
+
+
+def zodiac(lon):
+    minutes = round(lon*60) % 21600
+    return f"{SIGNS[minutes//1800]} {minutes//60%30}°{minutes%60:02}′"
+
+
+def natal(t, birth, lat, lon):
+    asc, mc = angles(t,lat,lon)
+    points = {}
+    for i, (name, value) in enumerate(zip(BODIES,birth)):
+        if i == 1:
+            continue
+        retro = False
+        if i >= 5:
+            later = longitude(PLANETS[i-5], astro.Time(t.ut+0.001))
+            retro = (later-value+180)%360 < 180
+        points[name] = dict(lon=round(value,5), sign=zodiac(value),
+                            house=1+int((value-asc)%360//30), retro=retro)
+    angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
+    bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
+    aspects = []
+    for i,(a,x) in enumerate(bodies):
+        for b,y in bodies[:i]:
+            delta = abs((x-y+180)%360-180)
+            for angle,label,orb in [(0,"соединение",8),(60,"секстиль",4),(90,"квадрат",6),
+                                    (120,"трин",6),(180,"оппозиция",8)]:
+                if abs(delta-angle) <= orb:
+                    aspects.append([a,label,b,round(abs(delta-angle),2)])
+    return dict(points=points, angles={k:zodiac(v) for k,v in angles_map.items()},
+                asc=asc, houses=[zodiac((asc+30*i)%360) for i in range(12)],
+                aspects=sorted(aspects,key=lambda item:item[3]))
+
+
+def calculate(day, clock, zone, lat, lon, fold=None):
+    time = resolve_time(day,clock,zone,fold)
+    birth = positions(time)
+    design = positions(design_time(time,birth[0]))
+    return {"natal":natal(time,birth,lat,lon),"hd":bodygraph(birth,design)}

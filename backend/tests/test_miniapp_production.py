@@ -56,6 +56,28 @@ class BalanceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_personal_chart_and_deletion(self):
+        request = api.ChartRequest(init_data=self.auth,day="1991-04-15",clock="10:34",
+                                   lat=51.48,lon=0,zone="Europe/London")
+        with self.assertRaises(HTTPException):
+            await api.calculate_chart(request,Response())
+        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
+        before = await self.profile()
+        chart = (await api.calculate_chart(request,Response()))["chart"]
+        after = await self.profile()
+        self.assertEqual(after["preferences"]["chart"],chart)
+        self.assertNotIn(request.day,str(after["preferences"]))
+        self.assertEqual(before["chat_remaining"],after["chat_remaining"])
+        self.assertEqual(before["remaining_seconds"],after["remaining_seconds"])
+        other = await api.profile(api.CalendarRequest(init_data=signed(self.uid+1)),Response())
+        self.assertNotIn("chart",other["preferences"])
+        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai:
+            await api.chat(api.TextRequest(init_data=self.auth,text="Моя карта"),Response())
+            self.assertIn(chart["natal"]["angles"]["ASC"],ai.await_args.args[1])
+        await api.delete_chart(api.AuthRequest(init_data=self.auth),Response())
+        self.assertNotIn("chart",(await self.profile())["preferences"])
+
     async def asyncSetUp(self):
         from app.database.engine import engine
         self.addAsyncCleanup(engine.dispose)
