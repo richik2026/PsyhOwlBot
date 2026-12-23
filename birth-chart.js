@@ -39,6 +39,7 @@ function makeBirthChart(React){
    });
    return h('svg',{viewBox:'0 0 320 320',role:'img','aria-label':'Натальный круг. Положения приведены ниже.'},...parts);
  }
+ function openExplanation(name){const el=document.getElementById('bc-explain-'+name);if(el){let p=el.parentElement;while(p){if(p.tagName==='DETAILS')p.open=true;p=p.parentElement;}el.open=true;el.scrollIntoView({block:'center',behavior:'smooth'});}}
  function graph(d){
    const coords={'Голова':[160,29],'Аджна':[160,89],'Горло':[160,149],'Джи':[160,215],'Эго':[239,247],
      'Селезёнка':[54,301],'Солнечное сплетение':[266,301],'Сакрал':[160,310],'Корень':[160,382]};
@@ -50,11 +51,11 @@ function makeBirthChart(React){
      const [x1,y1]=coords[a],[x2,y2]=coords[b];
      const on=d.channels.some(c=>c.includes(a)&&c.includes(b));
      const bend={'2-7':'C70 180 70 282','2-6':'Q305 172','4-5':'Q150 260'}[i+'-'+j]||'L';
-     parts.push(h('path',{d:'M'+x1+' '+y1+' '+bend+' '+x2+' '+y2,fill:'none',stroke:on?'#e7c37a':'#476052',strokeWidth:on?4:1.6}));
+     parts.push(h('path',{d:'M'+x1+' '+y1+' '+bend+' '+x2+' '+y2,fill:'none',stroke:on?'#e7c37a':'#476052',strokeWidth:on?4:1.6,...(on?{role:'button',tabIndex:0,'aria-label':a+' — '+b,style:{cursor:'pointer'},onClick:()=>{const c=d.channels.find(c=>c.includes(a)&&c.includes(b));if(c)openExplanation(c[0]+'–'+c[1]);},onKeyDown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();const c=d.channels.find(c=>c.includes(a)&&c.includes(b));if(c)openExplanation(c[0]+'–'+c[1]);}}}: {})}));
    }
    for(const [i,[name,[x,y]]] of Object.entries(coords).entries()){
      const on=d.defined.includes(name);
-     parts.push(h('g',{transform:'translate('+x+' '+y+')'},
+     parts.push(h('g',{transform:'translate('+x+' '+y+')',role:'button',tabIndex:0,'aria-label':name,style:{cursor:'pointer'},onClick:()=>openExplanation(name),onKeyDown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openExplanation(name)}}},
        h('rect',{x:-43,y:-20,width:86,height:40,rx:13,stroke:on?'#fff1c3':'#768f79',fill:on?'#e2bf7f':'#193526'}),
        h('text',{textAnchor:'middle',fill:on?'#1e2c22':'#f3e8cd',fontSize:12,fontWeight:600},
        ...(i===6?['Солнечное','сплетение']:[name]).map((s,k)=>h('tspan',{x:0,y:i===6?k*14-3:4},s)))));
@@ -79,7 +80,7 @@ function makeBirthChart(React){
  return h('details',{key:k,id:'bc-point-'+k,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(k,v.sign+(v.retro?' ℞':'')+' · '+v.house+' дом')),...sections.map(([title,body])=>h('section',{key:title,style:{padding:'4px 8px',lineHeight:1.6}},h('h4',{style:{color:'#e7c37a'}},title),h('p',null,body))));
  }
 
- const explain=(key,value,body)=>h('details',{key,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(key,value)),h('div',{style:{padding:'8px',lineHeight:1.6}},h('h4',null,'Символическая интерпретация'),h('p',null,body),h('h4',null,'Практика самоанализа'),h('p',null,'Сравни описание со своим реальным опытом. Вспомни пример, когда эта тема была важна, и пример, когда она не проявлялась. Какие решения ты можешь принять на основе фактов и собственных ценностей?')));
+ const explain=(key,value,body)=>h('details',{key,id:'bc-explain-'+key,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(key,value)),h('div',{style:{padding:'8px',lineHeight:1.6}},h('h4',null,'Символическая интерпретация'),h('p',null,body),h('h4',null,'Практика самоанализа'),h('p',null,'Сравни описание со своим реальным опытом. Вспомни пример, когда эта тема была важна, и пример, когда она не проявлялась. Какие решения ты можешь принять на основе фактов и собственных ценностей?')));
  const centerThemes={'Голова':'вопросы, вдохновение и давление найти ответы','Аджна':'концепции, убеждения и отношение к неопределённости','Горло':'выражение мыслей и коммуникация','Джи':'идентичность, направление и чувство принадлежности','Эго':'воля, обещания и самооценка','Селезёнка':'интуиция и ощущение безопасности','Солнечное сплетение':'эмоции и эмоциональные реакции','Сакрал':'вовлечённость и ощущение энергии','Корень':'давление, темп и отношение к стрессу'};
  const aspectThemes={'соединение':'объединение символических тем','секстиль':'возможность сотрудничества двух тем','квадрат':'напряжение между различными потребностями','трин':'согласованность и лёгкость взаимодействия','квинконс':'необходимость адаптации разных подходов','оппозиция':'поиск баланса между противоположными темами'};
  function natal(n){
