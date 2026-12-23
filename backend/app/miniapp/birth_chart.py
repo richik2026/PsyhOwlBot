@@ -205,8 +205,8 @@ def angles(t, lat, lon):
 
 
 def zodiac(lon):
-    minutes = round(lon*60) % 21600
-    return f"{SIGNS[minutes//1800]} {minutes//60%30}°{minutes%60:02}′"
+    seconds = round(lon*3600) % 1296000
+    return f"{SIGNS[seconds//108000]} {seconds//3600%30}°{seconds//60%60:02}′{seconds%60:02}″"
 
 
 def natal(t, birth, lat, lon):
@@ -219,7 +219,7 @@ def natal(t, birth, lat, lon):
         if i >= 5:
             later = longitude(PLANETS[i-5], astro.Time(t.ut+0.001))
             retro = (later-value+180)%360 < 180
-        points[name] = dict(lon=round(value,5), sign=zodiac(value),
+        points[name] = dict(lon=value, sign=zodiac(value),
                             house=1+int((value-asc)%360//30), retro=retro)
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
@@ -230,7 +230,7 @@ def natal(t, birth, lat, lon):
             for angle,label,orb in [(0,"соединение",8),(60,"секстиль",4),(90,"квадрат",6),
                                     (120,"трин",6),(180,"оппозиция",8)]:
                 if abs(delta-angle) <= orb:
-                    aspects.append([a,label,b,round(abs(delta-angle),2)])
+                    aspects.append([a,label,b,abs(delta-angle)])
     return dict(points=points, angles={k:zodiac(v) for k,v in angles_map.items()},
                 asc=asc, houses=[zodiac((asc+30*i)%360) for i in range(12)],
                 aspects=sorted(aspects,key=lambda item:item[3]))
