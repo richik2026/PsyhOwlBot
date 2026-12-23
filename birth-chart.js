@@ -5,7 +5,7 @@ function makeBirthChart(React){
  const button=(label,fn,cls='bc-link',disabled=false)=>h('button',{type:'button',className:cls,onClick:fn,disabled},label);
  const row=(key,value)=>h('div',{className:'bc-row',key},h('span',null,key),h('strong',null,value));
  const group=(title,rows,open=false)=>h('details',{className:'panel',open,key:title},h('summary',null,title),...rows);
- function openPoint(name){const el=document.getElementById('bc-point-'+name);if(el){el.open=true;el.scrollIntoView({block:'center',behavior:'smooth'});}}
+ function openPoint(name){const el=document.getElementById('bc-point-'+name);if(el){let p=el.parentElement;while(p){if(p.tagName==='DETAILS')p.open=true;p=p.parentElement;}el.open=true;el.scrollIntoView({block:'center',behavior:'smooth'});}}
  function wheel(n){
    const parts=[];
    const text=([x,y],s,size=13,color='#f2d89c',name=null)=>parts.push(h('text',{x,y,fill:color,fontSize:size,textAnchor:'middle',dy:4,...(name?{role:'button',tabIndex:0,'aria-label':name,style:{cursor:'pointer'},onClick:()=>openPoint(name),onKeyDown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPoint(name)}}}: {})},s));
@@ -33,7 +33,7 @@ function makeBirthChart(React){
      for(let j=0;j<36;j++){
        const xy=point(angle+(j%2?1:-1)*Math.floor((j+1)/2)*5, j%2?113:95);
        if(labels.every(([a,b])=>Math.hypot(a-xy[0],b-xy[1])>15)){
-         labels.push(xy);line([x,y],xy);text(xy,(['☉','☊','☋','☽','☿','♀','♂','♃','♄','♅','♆','♇','⊗','⚸','Vx','⚷'][i]||name.slice(0,2)),15,'#fff5d8',name);break;
+         labels.push(xy);line([x,y],xy);text(xy,({'Солнце':'☉','Северный узел':'☊','Южный узел':'☋','Луна':'☽','Меркурий':'☿','Венера':'♀','Марс':'♂','Юпитер':'♃','Сатурн':'♄','Уран':'♅','Нептун':'♆','Плутон':'♇','Парс Фортуны':'⊗','Лилит':'⚸','Вертекс':'Vx','Хирон':'⚷'}[name]||name.slice(0,2)),15,'#fff5d8',name);break;
        }
      }
    });
