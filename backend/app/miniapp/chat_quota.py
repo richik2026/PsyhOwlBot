@@ -5,6 +5,8 @@ from sqlalchemy import select
 from app.database.session import AsyncSessionLocal
 from app.miniapp.access import lock_user
 from app.users.models import MinuteGrant
+from app.payments.tribute.catalog import LIMITED_VOICE_PACKS
+from app.payments.tribute.models import PaidPackage, TributePurchase
 
 FREE_REPLIES = 3
 SECONDS_PER_REPLY = 300
@@ -14,6 +16,13 @@ async def wallets(db, user, sub, packages, now):
     # Old subscriptions renew in place. Spend expiring credits first.
     pools = [(p.ends_at or datetime.max, p, p.total_seconds // SECONDS_PER_REPLY)
              for p in packages if p.starts_at <= now and (not p.ends_at or now < p.ends_at)]
+    # packages_for omits expired voice packs. Their unused chat replies survive.
+    expired = await db.scalars(select(PaidPackage)
+        .join(TributePurchase, TributePurchase.id == PaidPackage.purchase_id)
+        .where(PaidPackage.user_id == user.id, PaidPackage.plan.in_(LIMITED_VOICE_PACKS),
+               PaidPackage.ends_at <= now, TributePurchase.refunded_at.is_(None),
+               PaidPackage.chat_used * SECONDS_PER_REPLY < PaidPackage.total_seconds))
+    pools.extend((datetime.max, p, p.total_seconds // SECONDS_PER_REPLY) for p in expired)
     if sub and now < sub.active_until:
         pools.append((sub.active_until, sub, sub.total_seconds // SECONDS_PER_REPLY))
     pools.append((datetime.max, user, FREE_REPLIES))

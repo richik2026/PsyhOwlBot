@@ -47,6 +47,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         rows = []
         for i,(code,hours,price) in enumerate(expected,201):
             plan = PLANS[f"hour{hours}"]
+            self.assertEqual(plan.days, 30 if hours in (1, 4) else 0)
             self.assertEqual((plan.link_code,plan.seconds,plan.rub_kopecks),
                              (code,hours*3600,price*100))
             rows.append(raw(plan,i))
@@ -177,7 +178,7 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                     packages=(await db.scalars(select(PaidPackage).where(PaidPackage.user_id==user_id))).all()
                     self.assertEqual(len(packages),4)
 
-                # One payment per permanent pack. Duplicate delivery and refund
+                # One payment per time pack. Duplicate delivery and refund
                 # only affect the corresponding purchased seconds.
                 from app.payments.tribute.catalog import PACKS
                 from dataclasses import replace
@@ -192,9 +193,27 @@ class PaymentTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await post(order)).json()["status"],"already_processed")
                     data=await profile()
                     self.assertEqual(data["chat_remaining"],3+5+77*12)
-                    self.assertEqual(data["permanent_seconds"],77*3600)
+                    self.assertEqual(data["permanent_seconds"],72*3600)
+                    self.assertTrue(data["next_expiry_at"])
+                    from app.miniapp.entitlements import packages_for, balances
+                    from app.miniapp import chat_quota
+                    async with AsyncSessionLocal() as db:
+                        user = await get_user_by_telegram_id(db,uid)
+                        packs = await packages_for(db,user_id)
+                        for p in packs:
+                            if p.plan in ("hour1","hour4"):
+                                self.assertEqual(p.ends_at-p.starts_at, timedelta(days=30))
+                            elif p.plan in PACKS:
+                                self.assertIsNone(p.ends_at)
+                        deadline = max(p.ends_at for p in packs if p.plan in ("hour1","hour4"))
+                        active = await packages_for(db,user_id,deadline)
+                        quota = balances(user,None,deadline,active)
+                        self.assertEqual(quota["paid_seconds"],72*3600)
+                        self.assertIsNone(quota["next_expiry_at"])
+                        replies = await chat_quota.wallets(db,user,None,active,deadline)
+                        self.assertEqual(chat_quota.remaining(replies),3+77*12)
                     self.assertIsNone(data["active_until"])
                     self.assertEqual(data["call_available_seconds"],77*3600+1500)
                     self.assertEqual((await post(event("digital_product_refunded",203,899000,purchase+203))).json()["status"],"refunded")
-                    self.assertEqual((await profile())["permanent_seconds"],65*3600)
+                    self.assertEqual((await profile())["permanent_seconds"],60*3600)
                     self.assertEqual((await profile())["chat_remaining"],3+5+65*12)

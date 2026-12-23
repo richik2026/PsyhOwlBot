@@ -42,8 +42,9 @@ PACK_LINKS = {
     "hour24": "OUv",
     "hour36": "OUw",
 }
+LIMITED_VOICE_PACKS = frozenset({"hour1", "hour4"})
 for code, (name, hours, rubles) in PACKS.items():
-    PLANS[code] = Plan(code, name, PACK_LINKS[code], rubles * 100, 0, 1, hours * 3600)
+    PLANS[code] = Plan(code, name, PACK_LINKS[code], rubles * 100, 30 if code in LIMITED_VOICE_PACKS else 0, 1, hours * 3600)
 
 
 def link_code(plan):

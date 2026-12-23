@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from app.payments.tribute.models import PaidPackage, TributePurchase, VoiceDay
-from app.payments.tribute.catalog import PLANS
+from app.payments.tribute.catalog import PLANS, LIMITED_VOICE_PACKS
 from app.users.models import WELCOME_SECONDS
 from app.admins.models import Admin
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
@@ -53,6 +53,9 @@ def balances(user, subscription, now=None, packages=(), day_used=0, *, is_admin=
     free = max(0,user.welcome_seconds)
     end_dates = ([subscription.active_until] if legacy else [])+[p.ends_at for p in packages if p.ends_at]
     plan_codes = set(p.plan for p in active_packages if p.ends_at or p.used_seconds<p.total_seconds) | ({"plus"} if legacy else set())
+    expiring = [p for p in active_packages if p.ends_at and p.plan in LIMITED_VOICE_PACKS
+                and p.used_seconds < p.total_seconds]
+    deadline = min((p.ends_at for p in expiring), default=None)
     permanent = sum(max(0,p.total_seconds-p.used_seconds) for p in active_packages if p.ends_at is None)
     gift = max(0, getattr(user, "gift_seconds", 0) or 0)
     personal = paid + free + gift
@@ -64,6 +67,8 @@ def balances(user, subscription, now=None, packages=(), day_used=0, *, is_admin=
         "gift_seconds":gift,"personal_seconds":personal,
         "unlimited":is_admin,"admin_limit_seconds":None,
         "permanent_seconds":permanent,
+        "next_expiry_at":deadline.isoformat()+"Z" if deadline else None,
+        "next_expiry_seconds":sum(p.total_seconds-p.used_seconds for p in expiring if p.ends_at == deadline),
         "active_until":max(end_dates).isoformat()+"Z" if end_dates and not permanent else None,
         "call_available_seconds":remain,
         "daily_remaining_seconds":None,"daily_limit_seconds":None,
