@@ -1,4 +1,4 @@
-// Personal charts. Birth fields live only in this component until submission.
+// Store birth details only when explicitly selected on submission.
 function makeBirthChart(React){
  const h=React.createElement;
  const point=(angle,r)=>[160-r*Math.cos(angle*Math.PI/180),160+r*Math.sin(angle*Math.PI/180)];
@@ -73,9 +73,24 @@ function makeBirthChart(React){
      group('Ворота и линии',[row('Планета','Личность / Дизайн'),...d.activations.map(([k,a,b])=>row(k,a.join('.')+' / '+b.join('.')))]),
      h('small',null,'Личность рассчитана на момент рождения. Дизайн — на момент, когда Солнце находилось на 88° раньше. Использованы истинные узлы.')];
  }
- const blank={day:'',clock:'',query:'',city:null,list:[],manual:false,lat:'',lon:'',zone:'',fold:'',error:'',busy:false};
+ const blank={remember:false,day:'',clock:'',query:'',city:null,list:[],manual:false,lat:'',lon:'',zone:'',fold:'',error:'',busy:false};
  return class BirthChart extends React.Component{
    constructor(props){super(props);this.state={...blank,edit:!props.chart,hd:false}}
+   edit(recalculate=false){
+     const d=this.props.birth;
+     const saved=d?{remember:true,day:d.day,clock:d.clock,manual:!d.city,query:d.city?.name||'',
+       lat:String(d.lat),lon:String(d.lon),zone:d.zone,fold:String(d.fold??''),
+       city:d.city?{...d.city,lat:d.lat,lon:d.lon,zone:d.zone}:null}:{};
+     this.setState({...blank,...saved,edit:!recalculate,confirm:false},recalculate?()=>this.submit():undefined);
+   }
+   async forget(){
+     this.setState({busy:true,error:''});
+     try{
+       await this.props.request('birth-chart/forget');
+       this.props.save({birth:null});
+       this.setState({...blank,confirm:false});
+     }catch(e){this.setState({error:e.message,busy:false})}
+   }
    async search(){
      const query=this.state.query.trim();
      if(query.length<2||this.state.busy)return;
@@ -95,14 +110,14 @@ function makeBirthChart(React){
      this.setState({busy:true,error:''});
      try{
        const r=await this.props.request(remove?'birth-chart/delete':'birth-chart',remove?{}:{
-         day:s.day,clock:s.clock,lat:place.lat,lon:place.lon,zone:place.zone,fold:s.fold===''?null:Number(s.fold)});
-       this.props.save({chart:r.chart});
+         remember:this.props.memory&&s.remember,city_id:place.id,city_name:place.name,day:s.day,clock:s.clock,lat:place.lat,lon:place.lon,zone:place.zone,fold:s.fold===''?null:Number(s.fold)});
+       this.props.save({chart:r.chart,birth:r.birth||null});
        this.setState({...blank,edit:remove,confirm:false,hd:false});
        window.scrollTo(0,0);
      }catch(e){this.setState({error:e.message,busy:false})}
    }
    render(){
-     const s=this.state,c=this.props.chart;
+     const s=this.state,c=this.props.chart,d=this.props.birth;
      const field=(label,key,type='text',placeholder='')=>h('label',null,label,h('input',{type,value:s[key],placeholder,
        disabled:s.busy,autoComplete:'off',onChange:e=>this.setState({[key]:e.target.value,error:'',fold:'',...(key==='query'?{city:null,list:[]}:{})})}));
      const error=s.error?h('p',{role:'alert'},s.error):null;
@@ -111,8 +126,14 @@ function makeBirthChart(React){
        ...(s.hd?design(c.hd):natal(c.natal)),
        h('small',null,'Для самопознания. Интерпретации не имеют научного подтверждения.'),
        button('Обсудить с Кришем',this.props.chat,'primary'),
-       button('Пересчитать карты',()=>this.setState({edit:true,confirm:false})),
-       s.confirm?h('div',{className:'panel'},'Удалить обе карты из профиля?',button('Удалить обе карты',()=>this.submit(true),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Удалить карты',()=>this.setState({confirm:true})),error);
+       d?h('div',{className:'panel'},h('h3',null,'Данные рождения'),
+         row('Дата',d.day.split('-').reverse().join('.')),row('Время',d.clock),
+         row(d.city?'Город':'Координаты',d.city?d.city.name+' · '+d.city.country:d.lat+', '+d.lon),
+         row('Часовой пояс',d.zone),
+         this.props.enabled&&this.props.memory?button(s.busy?'Подожди…':'Пересчитать по сохранённым данным',()=>this.edit(true),'bc-link',s.busy):null,
+         s.confirm==='forget'?h('div',null,'Удалить данные рождения и оставить карты?',button('Да, удалить данные',()=>this.forget(),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Забыть данные рождения',()=>this.setState({confirm:'forget'}))):null,
+       this.props.enabled?button(d?'Изменить данные и пересчитать карты':'Пересчитать карты',()=>this.edit(),'bc-link',s.busy):h('small',null,'Для пересчёта включи режим на главной странице.'),
+       s.confirm===true?h('div',{className:'panel'},d?'Удалить обе карты и данные рождения?':'Удалить обе карты из профиля?',button('Удалить обе карты',()=>this.submit(true),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Удалить карты',()=>this.setState({confirm:true})),error);
      return h('section',{className:'content bc'},h('div',{className:'panel bc-fields'},h('h3',null,'Данные рождения'),
        h('small',null,'Укажи местное время рождения. Даже несколько минут могут изменить асцендент или линию профиля.'),
        field('Дата рождения','day','date'),field('Время рождения','clock','time'),
@@ -124,7 +145,12 @@ function makeBirthChart(React){
        h('small',null,'Города от 15 000 жителей · ',h('a',{href:'https://www.geonames.org/',target:'_blank',rel:'noopener noreferrer'},'GeoNames'),' · ',h('a',{href:'https://creativecommons.org/licenses/by/4.0/',target:'_blank',rel:'noopener noreferrer'},'CC BY 4.0'))),
        error,
        (s.error.includes('дважды')||s.fold!=='')?h('label',null,'Время при переводе часов',h('select',{value:s.fold,onChange:e=>this.setState({fold:e.target.value,error:''})},h('option',{value:''},'Выбери вариант'),h('option',{value:'0'},'Первый раз'),h('option',{value:'1'},'Второй раз'))):null,
-       h('small',null,'Расчёт бесплатный. В профиле сохранятся только результаты обеих карт. Криш сможет использовать их в чате и новых звонках, пока режим включён. Для этого результаты передаются сервису диалога. Карты можно удалить.'),
+       this.props.memory?h('label',{className:'bc-remember'},
+         h('input',{type:'checkbox',checked:s.remember,disabled:s.busy,onChange:e=>this.setState({remember:e.target.checked})}),
+         h('span',null,'Запомнить дату, время и место рождения',
+           h('small',null,'Криш сможет учитывать возраст и поздравить тебя в день рождения. Дата, время и город передаются сервису диалога в чате и новых звонках, даже когда режим карт выключен.'))):null,
+       d&&!s.remember?h('small',null,'При сохранении прежние данные рождения будут удалены.'):null,
+       h('small',null,'Расчёт бесплатный. Карты сохраняются в профиле и передаются сервису диалога при включённом режиме. Данные рождения и карты можно удалить.'),
        button(s.busy?'Подожди…':c?'Заменить обе карты':'Рассчитать и сохранить',()=>this.submit(),'primary',s.busy),
        c?button('Вернуться к картам',()=>this.setState({...blank,edit:false}),'bc-link',s.busy):null);
    }

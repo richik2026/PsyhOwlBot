@@ -35,7 +35,7 @@ class KrishVoice {
       // Match provider PCM directly; older servers still accept 24 kHz.
       const requestedRate=provider==='yandex'?44100:provider==='qwen'?16000:24000;
       let captureRate=24000;
-      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,consent:true,consent_provider:provider,consent_version:consentVersion,capture_rate:requestedRate}));
+      this.ws.onopen=()=>this.ws.send(JSON.stringify({init_data:auth,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',consent:true,consent_provider:provider,consent_version:consentVersion,capture_rate:requestedRate}));
       this.ws.onmessage=e=>{
         if(this.closed)return;
         if(typeof e.data==='string'){
