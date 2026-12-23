@@ -41,3 +41,30 @@ class ChartTests(unittest.TestCase):
                             ([5,15],"Генератор"),([20,34],"Манифестирующий генератор")]:
             self.assertEqual(c.definition(gates)["type"],kind)
         self.assertEqual(c.definition([20,34,59,6])["authority"],"Эмоциональный")
+
+
+    def test_extended_chart(self):
+        chart = c.calculate("2000-01-01","12:00","UTC",51.48,0)
+        n, hd = chart["natal"], chart["hd"]
+        self.assertEqual(n["house_system"], "placidus")
+        self.assertEqual(len(n["houses_lon"]), 12)
+        self.assertIn("Вертекс", n["points"])
+        self.assertIn("Лилит", n["points"])
+        self.assertIn("Парс Фортуны", n["points"])
+        self.assertTrue("Хирон" in n["points"] or "Хирон" in n["unavailable"])
+        for p in n["points"].values():
+            self.assertTrue(0 <= p["lon"] < 360)
+            self.assertTrue(1 <= p["house"] <= 12)
+            self.assertTrue(p["sign"].endswith("″"))
+        self.assertEqual(len(hd["activation_details"]), 13)
+        for row in hd["activation_details"]:
+            for side in ("personality", "design"):
+                a = row[side]
+                for key, maximum in (("gate",64),("line",6),("color",6),("tone",6),("base",5)):
+                    self.assertTrue(1 <= a[key] <= maximum)
+        self.assertEqual(c.zodiac(359.99999), "Овен 0°00′00″")
+
+    def test_polar_fallback(self):
+        n = c.calculate("2000-01-01","12:00","UTC",80,0)["natal"]
+        self.assertEqual(n["house_system"], "equal")
+        self.assertEqual(len(n["houses_lon"]),12)
