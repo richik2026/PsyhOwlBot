@@ -56,86 +56,6 @@ class BalanceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
-    async def test_date_only_matrix_and_old_charts(self):
-        req = api.MatrixRequest(init_data=self.auth,day="2002-11-25")
-        with self.assertRaises(HTTPException):
-            await api.calculate_matrix(req, Response())
-        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
-        before = await self.profile()
-        with self.assertRaises(HTTPException):
-            await api.calculate_matrix(req.model_copy(update={"day":"2001-02-29"}),Response())
-        data = (await api.calculate_matrix(req,Response()))["chart"]
-        self.assertEqual(list(data),["matrix"])
-        self.assertEqual(data["matrix"]["center"],8)
-        after = await self.profile()
-        self.assertNotIn(req.day,str(after["preferences"]))
-        for key in ("remaining_seconds","chat_remaining"):
-            self.assertEqual(before[key],after[key])
-        self.assertEqual(after["preferences"]["chart"],data)
-        old = SimpleNamespace(data=json.dumps({"chart":{"natal":{},"hd":{}},"birth":{"day":req.day}}))
-        self.assertEqual(api.pref_data(old)["chart"]["matrix"],data["matrix"])
-        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
-            api,"ask_ai",new=AsyncMock(return_value="Разберём")) as ai:
-            await api.chat(api.TextRequest(init_data=self.auth,text="Моя матрица"),Response())
-            self.assertIn("Центр 8",ai.await_args.args[1])
-            self.assertIn("Натальная карта и бодиграф не переданы",ai.await_args.args[1])
-        await api.delete_chart(self.payload,Response())
-        self.assertNotIn("chart",(await self.profile())["preferences"])
-
-    async def test_saved_birth_is_personal_and_removable(self):
-        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
-        city = (await api.birth_cities(api.CityQuery(init_data=self.auth,query="Москва"), Response()))["cities"][0]
-        request = api.ChartRequest(init_data=self.auth,day="1991-04-15",clock="10:34",remember=True,
-                                   city_id=city["id"],city_name=city["name"],lat=city["lat"],lon=city["lon"],zone=city["zone"])
-        await api.calculate_chart(request,Response())
-        birth = (await self.profile())["preferences"]["birth"]
-        self.assertEqual(birth["city"]["name"],"Москва")
-        other = await api.profile(api.CalendarRequest(init_data=signed(self.uid+1)),Response())
-        self.assertNotIn("birth",other["preferences"])
-        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=False),Response())
-        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
-            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai, patch.object(
-            api.birth_chart,"local_today",return_value=datetime(2026,4,15).date()):
-            hello = api.TextRequest(init_data=self.auth,text="Привет")
-            self.assertIn("С днём рождения",(await api.chat(hello,Response()))["text"])
-            self.assertNotIn("С днём рождения",(await api.chat(hello,Response()))["text"])
-            await api.chat(api.TextRequest(init_data=self.auth,text="Сколько мне лет?"),Response())
-            prompt = ai.await_args.args[1]
-            for part in ("Москва","15.04.1991","10:34",'"возраст": 35'):
-                self.assertIn(part,prompt)
-            self.assertNotIn(api.SYMBOLIC_MODE,prompt)
-        await api.forget_birth(self.payload,Response())
-        prefs = (await self.profile())["preferences"]
-        self.assertNotIn("birth",prefs)
-        self.assertIn("chart",prefs)
-        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
-        await api.calculate_chart(request.model_copy(update={"clock":"08:21"}),Response())
-        self.assertEqual((await self.profile())["preferences"]["birth"]["clock"],"08:21")
-        await api.delete_chart(self.payload,Response())
-        self.assertNotIn("birth",(await self.profile())["preferences"])
-
-    async def test_personal_chart_and_deletion(self):
-        request = api.ChartRequest(init_data=self.auth,day="1991-04-15",clock="10:34",
-                                   lat=51.48,lon=0,zone="Europe/London")
-        with self.assertRaises(HTTPException):
-            await api.calculate_chart(request,Response())
-        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
-        before = await self.profile()
-        chart = (await api.calculate_chart(request,Response()))["chart"]
-        after = await self.profile()
-        self.assertEqual(after["preferences"]["chart"],chart)
-        self.assertNotIn(request.day,str(after["preferences"]))
-        self.assertEqual(before["chat_remaining"],after["chat_remaining"])
-        self.assertEqual(before["remaining_seconds"],after["remaining_seconds"])
-        other = await api.profile(api.CalendarRequest(init_data=signed(self.uid+1)),Response())
-        self.assertNotIn("chart",other["preferences"])
-        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
-            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai:
-            await api.chat(api.TextRequest(init_data=self.auth,text="Моя карта"),Response())
-            self.assertIn(chart["natal"]["angles"]["ASC"],ai.await_args.args[1])
-        await api.delete_chart(api.AuthRequest(init_data=self.auth),Response())
-        self.assertNotIn("chart",(await self.profile())["preferences"])
-
     async def asyncSetUp(self):
         from app.database.engine import engine
         self.addAsyncCleanup(engine.dispose)
@@ -180,28 +100,6 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"mood": 2',ai.call_args.args[0])
             self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
             self.assertEqual(ai.await_count,1)
-    async def test_symbolic_preference_is_free_scoped_and_reversible(self):
-        async def change(**values):
-            return (await api.preferences(api.PrefRequest(init_data=self.auth, **values),Response()))["preferences"]
-        before = await self.profile()
-        self.assertFalse(before["preferences"]["symbolic"])
-        await change(name="Алина", analysis=False)
-        enabled = await change(symbolic=True)
-        self.assertEqual(enabled["name"],"Алина")
-        self.assertFalse(enabled["analysis"])
-        self.assertTrue((await change(activity="Танцы"))["symbolic"])
-        after = await self.profile()
-        for key in ("remaining_seconds","chat_remaining"):
-            self.assertEqual(before[key], after[key])
-        self.assertTrue(after["preferences"]["symbolic"])
-        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
-            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai:
-            for auth, expected in [(self.auth,True),(signed(self.uid+1),False)]:
-                await api.chat(api.TextRequest(init_data=auth,text="Расскажи о Human Design"),Response())
-                self.assertEqual(api.SYMBOLIC_MODE in ai.await_args.args[1],expected)
-        await change(symbolic=False)
-        self.assertFalse((await self.profile())["preferences"]["symbolic"])
-
     async def test_chat_uses_only_current_profile_name(self):
         with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
             api,"ask_ai",new=AsyncMock(return_value="Привет")) as ai:

@@ -4,44 +4,9 @@ import os
 import json
 import re
 import aiohttp
-from app.miniapp import destiny
 from fastapi import HTTPException
 
 INSTRUCTIONS = Path(__file__).with_name("krish_prompt.txt").read_text(encoding="utf-8").strip()
-
-
-SYMBOLIC_MODE = "\n" + Path(__file__).with_name("krish_symbolic.txt").read_text(encoding="utf-8").strip() + "\n"
-
-
-def chart_context(chart):
-    chart = chart or {}
-    parts = []
-    if chart.get("matrix"):
-        parts.append(destiny.context(chart["matrix"]))
-    else:
-        parts.append("Матрица не передана. Для расчёта достаточно даты рождения.")
-    if chart.get("natal") and chart.get("hd"):
-        parts.append(_natal_and_design(chart))
-    else:
-        parts.append("Натальная карта и бодиграф не переданы. Для них нужны ещё время и место рождения.")
-    return "\nЛичные результаты. Используй только по запросу.\n" + "\n".join(parts) + "\n"
-
-
-def _natal_and_design(chart):
-    n, hd = chart["natal"], chart["hd"]
-    planets = [f"{k} {p['sign']} дом {p['house']}{' R' if p['retro'] else ''}" for k,p in n["points"].items()]
-    channels = [f"{a}-{b}" for a,b,*_ in hd["channels"]]
-    activations = [f"{k} {a[0]}.{a[1]}/{b[0]}.{b[1]}" for k,a,b in hd["activations"]]
-    return "\nЛичный расчёт программы. Используй только по запросу, не перечисляй всё сразу.\n" + "\n".join([
-        "Тропический зодиак, система домов: " + n.get("house_system", "equal") + ". " + ", ".join(f"{k} {v}" for k,v in n["angles"].items()),
-        ", ".join(planets), "Дома 1–12: " + ", ".join(n["houses"]),
-        "Аспекты: " + ", ".join(f"{a} {label} {b} ({orb}°)" for a,label,b,orb in n["aspects"]),
-        "Human Design: " + ", ".join(hd[k] for k in ("type","profile","strategy","authority","definition")),
-        "Определённые центры: " + ", ".join(hd["defined"]) + ". Каналы: " + ", ".join(channels),
-        "Ворота.линия личности/дизайна: " + ", ".join(activations),
-        "Дополнительные показатели HD: " + json.dumps({k:hd[k] for k in ("signature","not_self","incarnation_cross_gates","undefined_centers","activation_details") if k in hd}, ensure_ascii=False),
-        "Недоступные расчёты: " + json.dumps(n.get("unavailable",{}), ensure_ascii=False),
-        "При запросе подробной интерпретации разбери конкретные положения, знак, дом, ретроградность, аспекты и их сочетания. Для Human Design объясни профиль, авторитет, центры, каналы и активации. Приводи конкретные примеры и вопросы для самоанализа, отличай символические трактовки от фактов. Не выдумывай отсутствующие показатели и не делай медицинских, финансовых или психологических диагнозов и прогнозов."])
 
 
 def display_name(preferred, telegram):
@@ -105,8 +70,7 @@ def chat_provider():
 
 
 async def ask_ai(prompt, instructions=INSTRUCTIONS, *, provider="openai", history=()):
-    detailed = "Личные результаты." in instructions and any(word in prompt.casefold() for word in ("интерпретац", "разбор", "подроб", "натальн", "бодиграф", "матриц", "human design"))
-    limit = 2200 if detailed else 550
+    limit = 550
     messages = [{"role":"system","content":instructions}, *history, {"role":"user","content":prompt}]
     if provider == "yandex":
         folder = os.environ["YANDEX_CLOUD_FOLDER_ID"].strip()

@@ -1,7 +1,7 @@
 """Signed Telegram Mini App endpoints. All user data scoped to authenticated ID."""
 import asyncio
 import hashlib
-from app.miniapp import chat_quota, safety, continuity, birth_chart, destiny
+from app.miniapp import chat_quota, safety, continuity
 import json
 import os
 from datetime import datetime, date, timezone
@@ -19,7 +19,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.entitlements import admin_access
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
-from app.miniapp.ai import ask_ai, INSTRUCTIONS, SYMBOLIC_MODE, chart_context, address_context, chat_provider, display_name, greeting
+from app.miniapp.ai import ask_ai, INSTRUCTIONS, address_context, chat_provider, display_name, greeting
 from app.miniapp.memory import settings as memory_settings, snapshot, change_consent, edit_fact, remember, summaries
 from app.miniapp.memory_rules import clean_fact
 from app.miniapp import topics
@@ -30,7 +30,7 @@ from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
-DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True, "symbolic":False}
+DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
 
 class CalendarRequest(AuthRequest):
     timezone: str = Field(default="UTC", max_length=100)
@@ -45,7 +45,6 @@ class ChatLine(BaseModel):
 
 
 class TextRequest(AuthRequest):
-    timezone: str = Field(default="UTC", max_length=100)
     history: list[ChatLine] = Field(default_factory=list, max_length=12)
     text: str = Field(min_length=1, max_length=3000)
 
@@ -55,7 +54,6 @@ class PrefRequest(AuthRequest):
     activity: str = Field(default="", max_length=500)
     traits: str = Field(default="", max_length=500)
     analysis: bool = True
-    symbolic: StrictBool = False
 
 class MemoryConsentRequest(AuthRequest):
     enabled: StrictBool
@@ -98,15 +96,12 @@ async def get_style(session):
     return {**DEFAULT_STYLE, **json.loads(obj.value)} if obj else DEFAULT_STYLE.copy()
 
 def pref_data(row):
-    prefs = {**DEFAULT_PREFS, **json.loads(row.data)} if row else DEFAULT_PREFS.copy()
-    # Existing saved birthdays work immediately. Never infer a missing day from planets.
-    if prefs.get("birth") and prefs.get("chart") and "matrix" not in prefs["chart"]:
-        prefs["chart"]["matrix"] = destiny.matrix(prefs["birth"]["day"])
-    return prefs
+    saved = json.loads(row.data) if row else {}
+    return {key: saved.get(key, default) for key, default in DEFAULT_PREFS.items()}
 
 async def addressing(session, user):
     prefs = pref_data(await get_pref(session, user.id))
-    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"], prefs.get("chart"), prefs.get("birth")
+    return address_context(prefs.get("name"), user.first_name)
 
 
 async def get_voice_provider(session):
@@ -233,18 +228,6 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
         name = display_name(prefs.get("name"), user.first_name)
         hello = greeting(payload.text, None if payload.history else name)
         if hello:
-            if prefs.get("birth") and not focused:
-                await lock_user(session, user.id)
-                row = await get_pref(session, user.id)
-                data = pref_data(row)
-                today = birth_chart.local_today(payload.timezone)
-                if (birth_chart.birthday(data.get("birth"), today)
-                        and data.get("birthday_year") != today.year
-                        and (await memory_settings(session, user.id)).enabled):
-                    data["birthday_year"] = today.year
-                    row.data = json.dumps(data, ensure_ascii=False)
-                    await session.commit()
-                    hello += " С днём рождения! 🦉 Как тебе хочется провести этот день?"
             return {"text":hello}
         # Refresh after acquiring the lock: another device may have spent the last reply.
         await session.refresh(user, with_for_update=True)
@@ -263,11 +246,6 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
             # Commit reservation and anti-spam timestamp together before the network call.
             await rate_limit(session, user.id, "last_chat_at", 1)
         instructions = INSTRUCTIONS + "\nСейчас вы переписываетесь. Сохраняй разговорный стиль, не упоминай микрофон и озвучку.\n" + address_context(name, None)
-    if state["enabled"] and not focused and prefs.get("birth"):
-        today = birth_chart.local_today(payload.timezone)
-        instructions += birth_chart.personal_context(prefs["birth"], today, False)
-    if prefs["symbolic"] and not focused:
-        instructions += SYMBOLIC_MODE + chart_context(prefs.get("chart"))
     if focused:
         instructions += "\n" + safety.FOCUS
     elif state["enabled"]:
@@ -319,13 +297,6 @@ async def memory_consent(payload: MemoryConsentRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         await change_consent(session, user.id, payload.enabled, payload.include_topics)
-        if not payload.enabled:
-            pref = await get_pref(session, user.id)
-            if pref:
-                data = pref_data(pref)
-                data.pop("birth", None)
-                data.pop("birthday_year", None)
-                pref.data = json.dumps(data, ensure_ascii=False)
         await session.commit()
         return await snapshot(session, user.id)
 
@@ -356,120 +327,11 @@ async def memory_delete(payload: MemoryDeleteRequest, response: Response):
         await session.commit()
         return await snapshot(session, user.id)
 
-class CityQuery(AuthRequest):
-    query: str = Field(min_length=2, max_length=80)
-
-
-class ChartRequest(AuthRequest):
-    day: str = Field(max_length=10)
-    clock: str = Field(max_length=5)
-    lat: float = Field(gt=-90, lt=90)
-    lon: float = Field(ge=-180, le=180)
-    zone: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_+/-]+$")
-    fold: Literal[0, 1] | None = None
-    remember: StrictBool = False
-    city_id: int | None = Field(default=None, gt=0)
-    city_name: str | None = Field(default=None, max_length=160)
-
-
-@router.post("/birth-cities")
-async def birth_cities(payload: CityQuery, response: Response):
-    response.headers["Cache-Control"] = "no-store"
-    authenticate(payload.init_data)
-    return {"cities": await asyncio.to_thread(birth_chart.search_city, payload.query)}
-
-
-async def store_chart(payload, response, result, birth=None):
-    async with AsyncSessionLocal() as session:
-        _, user = await register(session, payload, response)
-        await lock_user(session, user.id)
-        pref = await get_pref(session, user.id)
-        data = pref_data(pref)
-        if result is None:
-            data.pop("chart", None)
-        elif not data["symbolic"]:
-            raise HTTPException(409, "Сначала включи режим на главной странице.")
-        else:
-            data["chart"] = result
-        if birth:
-            if not (await memory_settings(session, user.id)).enabled:
-                raise HTTPException(409, "Память отключена. Сними отметку о сохранении данных рождения.")
-            data["birth"] = birth
-        else:
-            data.pop("birth", None)
-            data.pop("birthday_year", None)
-        if pref:
-            pref.data = json.dumps(data, ensure_ascii=False)
-        await session.commit()
-        return {"chart": result, "birth": birth}
-
-
-@router.post("/birth-chart")
-async def calculate_chart(payload: ChartRequest, response: Response):
-    authenticate(payload.init_data)
-    try:
-        result = await asyncio.to_thread(birth_chart.calculate, payload.day, payload.clock,
-                                         payload.zone, payload.lat, payload.lon, payload.fold)
-        birth = await asyncio.to_thread(birth_chart.birth_record, payload) if payload.remember else None
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
-    return await store_chart(payload, response, result, birth)
-
-
-class MatrixRequest(AuthRequest):
-    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    timezone: str = Field(default="UTC", max_length=100)
-
-
-@router.post("/birth-chart/matrix")
-async def calculate_matrix(payload: MatrixRequest, response: Response):
-    async with AsyncSessionLocal() as session:
-        _, user = await register(session, payload, response)
-        try:
-            born = date.fromisoformat(payload.day)
-        except ValueError:
-            raise HTTPException(422, "Проверь дату рождения.") from None
-        if born.year < 1900 or born > birth_chart.local_today(payload.timezone):
-            raise HTTPException(422, "Укажи дату с 1900 года и не позднее сегодняшнего дня.")
-        await lock_user(session, user.id)
-        pref = await get_pref(session, user.id)
-        data = pref_data(pref)
-        if not data["symbolic"]:
-            raise HTTPException(409, "Включи режим на главной странице.")
-        if data.get("birth") and data["birth"]["day"] != payload.day:
-            raise HTTPException(409, "Измени дату рождения сразу для всех карт.")
-        data.setdefault("chart", {})["matrix"] = destiny.matrix(payload.day)
-        pref.data = json.dumps(data, ensure_ascii=False)
-        await session.commit()
-        return {"chart":data["chart"]}
-
-
-@router.post("/birth-chart/forget")
-async def forget_birth(payload: AuthRequest, response: Response):
-    async with AsyncSessionLocal() as session:
-        _, user = await register(session, payload, response)
-        await lock_user(session, user.id)
-        pref = await get_pref(session, user.id)
-        if pref:
-            data = pref_data(pref)
-            data.pop("birth", None)
-            data.pop("birthday_year", None)
-            pref.data = json.dumps(data, ensure_ascii=False)
-            await session.commit()
-        return {"birth": None}
-
-
-@router.post("/birth-chart/delete")
-async def delete_chart(payload: AuthRequest, response: Response):
-    return await store_chart(payload, response, None)
-
-
 @router.post("/preferences")
 async def preferences(payload: PrefRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         await lock_user(session, user.id)
-        # A home switch or an older client can update just part of this profile.
         data = pref_data(await get_pref(session, user.id))
         data.update(payload.model_dump(exclude={"init_data"}, exclude_unset=True))
         stmt = insert(MiniappPreferences).values(user_id=user.id, data=json.dumps(data, ensure_ascii=False))
