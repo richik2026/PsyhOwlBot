@@ -7,6 +7,7 @@ from threading import Lock
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import astronomy as astro
+import swisseph as swe
 import geonamescache
 from app.miniapp.destiny import matrix
 
@@ -236,6 +237,20 @@ def zodiac(lon):
 
 def natal(t, birth, lat, lon):
     asc, mc = angles(t,lat,lon)
+    jd = t.ut + 2451545.0
+    house_system = "placidus"
+    vertex = None
+    try:
+        cusps, axes = swe.houses(jd, lat, lon, b'P')
+        asc, mc, vertex = axes[0], axes[1], axes[3]
+    except swe.Error:
+        house_system = "equal"
+        cusps = [(asc+30*i)%360 for i in range(12)]
+    def house(value):
+        for i, start in enumerate(cusps):
+            if (value-start)%360 < (cusps[(i+1)%12]-start)%360:
+                return i+1
+        return 1
     points = {}
     for i, (name, value) in enumerate(zip(BODIES,birth)):
         if i == 1:
@@ -248,13 +263,13 @@ def natal(t, birth, lat, lon):
             later = longitude(PLANETS[i-5], astro.Time(t.ut+0.001))
             retro = (later-value+180)%360 < 180
         points[name] = dict(lon=value, sign=zodiac(value),
-                            house=1+int((value-asc)%360//30), retro=retro)
+                            house=house(value), retro=retro)
     # Traditional day/night Lot of Fortune; equal-house horizon.
     sun, moon = birth[0], birth[4]
     day_chart = (sun-asc)%360 >= 180
     fortune = (asc + (moon-sun if day_chart else sun-moon))%360
     points["Парс Фортуны"] = dict(lon=fortune, sign=zodiac(fortune),
-                                  house=1+int((fortune-asc)%360//30), retro=False)
+                                  house=house(fortune), retro=False)
     # Osculating lunar apogee (true Black Moon), from geocentric lunar state.
     m = astro.RotateState(astro.Rotation_EQJ_ECT(t), astro.GeoMoonState(t))
     # AU and days; Earth + Moon gravitational parameter.
@@ -267,8 +282,11 @@ def natal(t, birth, lat, lon):
     if abs(ex)+abs(ey)>1e-12:
         lilith = (degrees(atan2(ey,ex))+180)%360
         points["Лилит"] = dict(lon=lilith, sign=zodiac(lilith),
-                               house=1+int((lilith-asc)%360//30), retro=False,
+                               house=house(lilith), retro=False,
                                method="osculating lunar apogee")
+    if vertex is not None:
+        points["Вертекс"] = dict(lon=vertex, sign=zodiac(vertex),
+                                 house=house(vertex), retro=False)
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
     aspects = []
@@ -280,7 +298,7 @@ def natal(t, birth, lat, lon):
                 if abs(delta-angle) <= orb:
                     aspects.append([a,label,b,abs(delta-angle)])
     return dict(points=points, angles={k:zodiac(v) for k,v in angles_map.items()},
-                asc=asc, house_system="equal", angles_lon=angles_map, houses_lon=[(asc+30*i)%360 for i in range(12)], houses=[zodiac((asc+30*i)%360) for i in range(12)],
+                asc=asc, house_system=house_system, angles_lon=angles_map, houses_lon=list(cusps), houses=[zodiac(v) for v in cusps],
                 aspects=sorted(aspects,key=lambda item:item[3]))
 
 
