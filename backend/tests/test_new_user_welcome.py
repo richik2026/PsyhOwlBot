@@ -97,9 +97,13 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(kwargs["caption"], start.NEW_USER_WELCOME)
 
     async def test_information_callbacks_answer(self):
-        callback = SimpleNamespace(answer=AsyncMock(), message=SimpleNamespace(answer=AsyncMock()))
+        callback = SimpleNamespace(answer=AsyncMock(), message=SimpleNamespace(answer=AsyncMock(), answer_photo=AsyncMock()))
         await start.welcome_about(callback)
         callback.answer.assert_awaited_once()
+        callback.message.answer_photo.assert_awaited_once()
+        photo = callback.message.answer_photo.await_args.args[0]
+        self.assertEqual(photo.path, start.ABOUT_IMAGE)
+        self.assertTrue(start.ABOUT_IMAGE.is_file())
         callback.message.answer.assert_awaited_once_with(
             start.ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())
         self.assertTrue(start.ABOUT_OWL.startswith("<b>Криш — персональный психологический собеседник"))
@@ -107,3 +111,9 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(start.ABOUT_OWL.count("▫️"), 4)
         self.assertIn("<b>Что делает Криша особенным?</b>", start.ABOUT_OWL)
         self.assertLessEqual(len(start.ABOUT_OWL), 4096)
+
+    async def test_about_text_survives_banner_failure(self):
+        message = SimpleNamespace(answer=AsyncMock(), answer_photo=AsyncMock(side_effect=OSError))
+        await start.welcome_about(SimpleNamespace(answer=AsyncMock(), message=message))
+        message.answer.assert_awaited_once_with(
+            start.ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())

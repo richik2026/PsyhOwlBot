@@ -1,7 +1,10 @@
+import logging
+from pathlib import Path
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, Message, FSInputFile
 from sqlalchemy import select
@@ -94,6 +97,8 @@ async def start_handler(message: Message, session: AsyncSession):
     await message.answer_photo(FSInputFile(image), caption=caption, parse_mode="HTML", reply_markup=markup)
 
 
+ABOUT_IMAGE = Path(__file__).resolve().parents[1] / "assets" / "krish-about.jpg"
+
 ABOUT_OWL = """<b>Криш — персональный психологический собеседник нового поколения</b>, объединяющий современные технологии искусственного интеллекта, достижения научной психологии и индивидуальный подход к каждому человеку.
 
 В основе его подготовки лежат научные исследования и образовательные материалы пяти ведущих университетов мира в области психологии.
@@ -129,4 +134,9 @@ ABOUT_OWL = """<b>Криш — персональный психологичес
 @router.callback_query(F.data.in_({"welcome_help", "welcome_about"}))
 async def welcome_about(callback: CallbackQuery):
     await callback.answer()
+    # The full description exceeds the photo caption limit.
+    try:
+        await callback.message.answer_photo(FSInputFile(ABOUT_IMAGE), disable_notification=True)
+    except (OSError, TelegramBadRequest, TelegramNetworkError):
+        logging.getLogger(__name__).warning("Could not send About banner")
     await callback.message.answer(ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())
