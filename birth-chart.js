@@ -5,9 +5,10 @@ function makeBirthChart(React){
  const button=(label,fn,cls='bc-link',disabled=false)=>h('button',{type:'button',className:cls,onClick:fn,disabled},label);
  const row=(key,value)=>h('div',{className:'bc-row',key},h('span',null,key),h('strong',null,value));
  const group=(title,rows,open=false)=>h('details',{className:'panel',open,key:title},h('summary',null,title),...rows);
+ function openPoint(name){const el=document.getElementById('bc-point-'+name);if(el){el.open=true;el.scrollIntoView({block:'center',behavior:'smooth'});}}
  function wheel(n){
    const parts=[];
-   const text=([x,y],s,size=13,color='#f2d89c')=>parts.push(h('text',{x,y,fill:color,fontSize:size,textAnchor:'middle',dy:4},s));
+   const text=([x,y],s,size=13,color='#f2d89c',name=null)=>parts.push(h('text',{x,y,fill:color,fontSize:size,textAnchor:'middle',dy:4,...(name?{role:'button',tabIndex:0,'aria-label':name,style:{cursor:'pointer'},onClick:()=>openPoint(name),onKeyDown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPoint(name)}}}: {})},s));
    const line=([x1,y1],[x2,y2],stroke='#ebca8750')=>parts.push(h('line',{x1,y1,x2,y2,stroke}));
    for(const r of [151,125,81,62])parts.push(h('circle',{cx:160,cy:160,r,fill:'none',stroke:'#d6ba7955'}));
    for(let i=0;i<12;i++){
@@ -32,7 +33,7 @@ function makeBirthChart(React){
      for(let j=0;j<36;j++){
        const xy=point(angle+(j%2?1:-1)*Math.floor((j+1)/2)*5, j%2?113:95);
        if(labels.every(([a,b])=>Math.hypot(a-xy[0],b-xy[1])>15)){
-         labels.push(xy);line([x,y],xy);text(xy,(['☉','☊','☋','☽','☿','♀','♂','♃','♄','♅','♆','♇','⊗','⚸','Vx','⚷'][i]||name.slice(0,2)),15,'#fff5d8');break;
+         labels.push(xy);line([x,y],xy);text(xy,(['☉','☊','☋','☽','☿','♀','♂','♃','♄','♅','♆','♇','⊗','⚸','Vx','⚷'][i]||name.slice(0,2)),15,'#fff5d8',name);break;
        }
      }
    });
@@ -75,7 +76,7 @@ function makeBirthChart(React){
  ['Отношения','Подумай, как тема «'+theme+'» отражается в общении с близкими. Какие потребности ты выражаешь открыто? Какие ожидания стоит обсудить, вместо того чтобы предполагать, что другой человек их понимает?'],
  ['Аспекты',related.length?related.map(([a,t,b,o])=>t+' с '+(a===k?b:a)+' (орбис '+arcseconds(o)+')').join('; '):'Основные аспекты в выбранных орбисах не найдены.'],
  ['Практика самоанализа','Что совпадает с твоим опытом, а что нет? Какое небольшое действие в сфере «'+area+'» можно попробовать на этой неделе? Оцени результат по реальным событиям, а не по прогнозу.']];
- return h('details',{key:k,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(k,v.sign+(v.retro?' ℞':'')+' · '+v.house+' дом')),...sections.map(([title,body])=>h('section',{key:title,style:{padding:'4px 8px',lineHeight:1.6}},h('h4',{style:{color:'#e7c37a'}},title),h('p',null,body))));
+ return h('details',{key:k,id:'bc-point-'+k,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(k,v.sign+(v.retro?' ℞':'')+' · '+v.house+' дом')),...sections.map(([title,body])=>h('section',{key:title,style:{padding:'4px 8px',lineHeight:1.6}},h('h4',{style:{color:'#e7c37a'}},title),h('p',null,body))));
  }
 
  const explain=(key,value,body)=>h('details',{key,style:{padding:'8px 0',borderBottom:'1px solid #d6ba7930'}},h('summary',null,row(key,value)),h('div',{style:{padding:'8px',lineHeight:1.6}},h('h4',null,'Символическая интерпретация'),h('p',null,body),h('h4',null,'Практика самоанализа'),h('p',null,'Сравни описание со своим реальным опытом. Вспомни пример, когда эта тема была важна, и пример, когда она не проявлялась. Какие решения ты можешь принять на основе фактов и собственных ценностей?')));
