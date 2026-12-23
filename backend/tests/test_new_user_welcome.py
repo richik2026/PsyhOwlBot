@@ -102,5 +102,8 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         callback.answer.assert_awaited_once()
         callback.message.answer.assert_awaited_once_with(
             start.ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())
-        self.assertIn("Я Криш", start.ABOUT_OWL)
+        self.assertTrue(start.ABOUT_OWL.startswith("<b>Криш — персональный психологический собеседник"))
+        self.assertEqual(start.ABOUT_OWL.count("🎓"), 5)
+        self.assertEqual(start.ABOUT_OWL.count("▫️"), 4)
+        self.assertIn("<b>Что делает Криша особенным?</b>", start.ABOUT_OWL)
         self.assertLessEqual(len(start.ABOUT_OWL), 4096)
