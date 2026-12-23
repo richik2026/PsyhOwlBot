@@ -73,9 +73,44 @@ function makeBirthChart(React){
      group('Ворота и линии',[row('Планета','Личность / Дизайн'),...d.activations.map(([k,a,b])=>row(k,a.join('.')+' / '+b.join('.')))]),
      h('small',null,'Личность рассчитана на момент рождения. Дизайн — на момент, когда Солнце находилось на 88° раньше. Использованы истинные узлы.')];
  }
- const blank={remember:false,day:'',clock:'',query:'',city:null,list:[],manual:false,lat:'',lon:'',zone:'',fold:'',error:'',busy:false};
+ const arcana=['Маг','Верховная Жрица','Императрица','Император','Иерофант','Влюблённые','Колесница','Справедливость','Отшельник','Колесо Фортуны','Сила','Повешенный','Смерть','Умеренность','Дьявол','Башня','Звезда','Луна','Солнце','Суд','Мир','Шут'];
+ const arcName=n=>n+' · '+arcana[n-1];
+ function matrixView(m){
+   const parts=[];
+   const xy=(i,r)=>[170-r*Math.cos(i*Math.PI/4),170-r*Math.sin(i*Math.PI/4)];
+   const line=(a,b,color='#d5bc803f')=>parts.push(h('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:color,strokeWidth:1.3}));
+   const dot=([x,y],v,r,fill='#244835',ink='#fff6dc')=>parts.push(h('g',null,
+     h('circle',{cx:x,cy:y,r,fill,stroke:'#e8c683aa'}),
+     h('text',{x,y,dy:4,fill:ink,textAnchor:'middle',fontSize:r>12?14:11,fontWeight:600},v)));
+   for(let i=0;i<8;i++){
+     line(xy(i,134),xy(i+1,134));
+     line(xy(i,134),xy(i+2,134),'#d5bc80ac');
+     line(xy(i,134),[170,170]);
+     const [x,y]=xy(i,159);
+     parts.push(h('text',{x,y,dy:4,fill:'#c2cdbd',fontSize:11,textAnchor:'middle'},i*10));
+   }
+   line(xy(6,84),xy(4,84),'#ecbb8b');
+   m.rays.forEach((ray,i)=>ray.forEach((n,j)=>dot(xy(i,[134,106,84,53][j]),n,j?10:15,j?'#244835':'#405e40')));
+   dot([170,170],m.center,20,'#ebc988','#2a291c');
+   dot([191,233],m.lines['Отношения'][1],10,'#824941');
+   dot([212,212],m.lines['Отношения'][2],10,'#755538');
+   dot([233,191],m.lines['Деньги'][1],10,'#426553');
+   const lines=o=>Object.entries(o).map(([k,v])=>row(k,Array.isArray(v)?v.join(' · '):String(v)));
+   const names=['День','Мужская линия сверху','Месяц','Женская линия сверху','Год','Мужская линия снизу','Основание','Женская линия снизу'];
+   return [h('div',{className:'panel'},h('h3',null,'Матрица судьбы'),
+     h('svg',{viewBox:'0 0 340 340',role:'img','aria-label':'Матрица судьбы. Центр — '+m.center},...parts),
+     row('Центральный аркан',arcName(m.center)),h('small',null,'По краю указан возраст. Внутри — номера арканов. Числа больше 22 сводятся суммой цифр на каждом шаге.')),
+     group('Линии матрицы',lines(m.lines),true),
+     group('Предназначения',Object.entries(m.purpose).map(([name,n])=>row(name,arcName(n)))),
+     group('Лучи от края к центру',m.rays.map((ray,i)=>row(names[i],ray.join(' · ')))),
+     group('Названия арканов',[h('small',null,'Названия символические. Например, тринадцатый аркан не предсказывает смерть.'),...arcana.map((name,i)=>row(String(i+1),name))]),
+     group('Символические ряды',[h('small',null,'Физика · энергия · эмоции. Эти числа не оценивают здоровье.'),...lines(m.rows)]),
+     group('Возрастные периоды',Array.from({length:8},(_,i)=>h('details',{key:i},h('summary',null,i*10+'–'+(i*10+9)+' лет'),
+       ...m.ages.slice(i*10,i*10+10).map((v,j)=>row('Возраст '+(10*i+j),arcName(v))))))];
+ }
+ const blank={matrix:false,remember:false,day:'',clock:'',query:'',city:null,list:[],manual:false,lat:'',lon:'',zone:'',fold:'',error:'',busy:false};
  return class BirthChart extends React.Component{
-   constructor(props){super(props);this.state={...blank,edit:!props.chart,hd:false}}
+   constructor(props){super(props);this.state={...blank,edit:!props.chart,hd:false,matrix:!!props.chart&&!props.chart.natal}}
    edit(recalculate=false){
      const d=this.props.birth;
      const saved=d?{remember:true,day:d.day,clock:d.clock,manual:!d.city,query:d.city?.name||'',
@@ -100,6 +135,16 @@ function makeBirthChart(React){
        if(this.state.query.trim()===query)this.setState({list:r.cities,error:r.cities.length?'':'Город не найден. Попробуй другое написание или введи координаты.'});
      }catch(e){this.setState({error:e.message})}finally{this.setState({busy:false})}
    }
+   async matrixOnly(){
+     if(this.state.busy||!this.state.day)return;
+     this.setState({busy:true,error:''});
+     try{
+       const r=await this.props.request('birth-chart/matrix',{day:this.state.day});
+       this.props.save({chart:r.chart});
+       this.setState({...blank,edit:false,matrix:true,hd:false,confirm:false});
+       window.scrollTo(0,0);
+     }catch(e){this.setState({error:e.message,busy:false})}
+   }
    async submit(remove=false){
      const s=this.state;
      if(s.busy)return;
@@ -122,8 +167,10 @@ function makeBirthChart(React){
        disabled:s.busy,autoComplete:'off',onChange:e=>this.setState({[key]:e.target.value,error:'',fold:'',...(key==='query'?{city:null,list:[]}:{})})}));
      const error=s.error?h('p',{role:'alert'},s.error):null;
      if(!s.edit&&c)return h('section',{className:'content bc'},
-       h('div',{className:'bc-tabs'},button('Натальная карта',()=>this.setState({hd:false}),s.hd?'':'active'),button('Бодиграф',()=>this.setState({hd:true}),s.hd?'active':'')),
-       ...(s.hd?design(c.hd):natal(c.natal)),
+       c.natal?h('div',{className:'bc-tabs three'},button('Натальная карта',()=>this.setState({hd:false,matrix:false}),!s.matrix&&!s.hd?'active':''),button('Бодиграф',()=>this.setState({hd:true,matrix:false}),!s.matrix&&s.hd?'active':''),button('Матрица',()=>this.setState({matrix:true}),s.matrix?'active':'')):null,
+       ...((s.matrix||!c.natal)?(c.matrix?matrixView(c.matrix):[h('div',{className:'panel bc-fields'},h('h3',null,'Матрица судьбы'),
+         h('small',null,'Укажи ту же дату рождения, что и для карт. Сохраним только расчёт.'),
+         field('Дата рождения','day','date'),button('Рассчитать матрицу',()=>this.matrixOnly(),'primary',s.busy||!s.day))]):s.hd?design(c.hd):natal(c.natal)),
        h('small',null,'Для самопознания. Интерпретации не имеют научного подтверждения.'),
        button('Обсудить с Кришем',this.props.chat,'primary'),
        d?h('div',{className:'panel'},h('h3',null,'Данные рождения'),
@@ -132,11 +179,14 @@ function makeBirthChart(React){
          row('Часовой пояс',d.zone),
          this.props.enabled&&this.props.memory?button(s.busy?'Подожди…':'Пересчитать по сохранённым данным',()=>this.edit(true),'bc-link',s.busy):null,
          s.confirm==='forget'?h('div',null,'Удалить данные рождения и оставить карты?',button('Да, удалить данные',()=>this.forget(),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Забыть данные рождения',()=>this.setState({confirm:'forget'}))):null,
-       this.props.enabled?button(d?'Изменить данные и пересчитать карты':'Пересчитать карты',()=>this.edit(),'bc-link',s.busy):h('small',null,'Для пересчёта включи режим на главной странице.'),
-       s.confirm===true?h('div',{className:'panel'},d?'Удалить обе карты и данные рождения?':'Удалить обе карты из профиля?',button('Удалить обе карты',()=>this.submit(true),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Удалить карты',()=>this.setState({confirm:true})),error);
+       this.props.enabled?button(d?'Изменить данные и пересчитать карты':c.natal?'Пересчитать карты':'Изменить дату или добавить карты',()=>this.edit(),'bc-link',s.busy):h('small',null,'Для пересчёта включи режим на главной странице.'),
+       s.confirm===true?h('div',{className:'panel'},d?'Удалить все карты и данные рождения?':'Удалить все расчёты из профиля?',button('Удалить все расчёты',()=>this.submit(true),'bc-link',s.busy),button('Отмена',()=>this.setState({confirm:false}))):button('Удалить карты',()=>this.setState({confirm:true})),error);
      return h('section',{className:'content bc'},h('div',{className:'panel bc-fields'},h('h3',null,'Данные рождения'),
        h('small',null,'Укажи местное время рождения. Даже несколько минут могут изменить асцендент или линию профиля.'),
-       field('Дата рождения','day','date'),field('Время рождения','clock','time'),
+       field('Дата рождения','day','date'),
+       !c||!c.natal?button('Рассчитать только матрицу',()=>this.matrixOnly(),'secondary',s.busy||!s.day):null,
+       !c||!c.natal?h('small',null,'Для матрицы сохраняется только расчёт. Для всех трёх карт заполни поля ниже.'):null,
+       field('Время рождения','clock','time'),
        ...(s.manual?[field('Широта','lat','number','55.75'),field('Долгота','lon','number','37.62'),field('Часовой пояс IANA','zone','text','Europe/Moscow')]:
        [field('Город рождения','query','text','Например, Москва'),
         s.city?h('strong',null,s.city.name+' · '+s.city.country+' · '+s.city.zone):button(s.busy?'Подожди…':'Найти город',()=>this.search(),'secondary',s.busy||s.query.trim().length<2),
@@ -151,8 +201,8 @@ function makeBirthChart(React){
            h('small',null,'Криш сможет учитывать возраст и поздравить тебя в день рождения. Дата, время и город передаются сервису диалога в чате и новых звонках, даже когда режим карт выключен.'))):null,
        d&&!s.remember?h('small',null,'При сохранении прежние данные рождения будут удалены.'):null,
        h('small',null,'Расчёт бесплатный. Карты сохраняются в профиле и передаются сервису диалога при включённом режиме. Данные рождения и карты можно удалить.'),
-       button(s.busy?'Подожди…':c?'Заменить обе карты':'Рассчитать и сохранить',()=>this.submit(),'primary',s.busy),
-       c?button('Вернуться к картам',()=>this.setState({...blank,edit:false}),'bc-link',s.busy):null);
+       button(s.busy?'Подожди…':c?'Пересчитать все карты':'Рассчитать и сохранить',()=>this.submit(),'primary',s.busy),
+       c?button('Вернуться к картам',()=>this.setState({...blank,edit:false,matrix:!c.natal}),'bc-link',s.busy):null);
    }
  };
 }
