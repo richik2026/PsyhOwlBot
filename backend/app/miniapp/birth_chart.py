@@ -152,6 +152,19 @@ def activation(lon):
     return WHEEL[step//6], step%6+1
 
 
+def activation_detail(lon):
+    # Each gate has six lines, each line six colors, each color six tones,
+    # each tone five bases. Keep the existing wheel origin.
+    offset = ((lon-302)%360)*64/360
+    gate = WHEEL[int(offset)%64]
+    line = (offset%1)*6
+    color = (line%1)*6
+    tone = (color%1)*6
+    base = (tone%1)*5
+    return dict(gate=gate, line=int(line)+1, color=int(color)+1,
+                tone=int(tone)+1, base=int(base)+1)
+
+
 def definition(gates):
     pairs = [(a,b) for a,b in CHANNELS if a in gates and b in gates]
     groups = []
@@ -197,6 +210,9 @@ def bodygraph(birth, design):
         "Рефлектор": ("Удивление", "Разочарование"),
     }[result["type"]]
     result["incarnation_cross_gates"] = [rows[0][1][0], rows[1][1][0], rows[0][2][0], rows[1][2][0]]
+    result["activation_details"] = [
+        dict(body=name, personality=activation_detail(p), design=activation_detail(d))
+        for name,p,d in zip(BODIES,birth,design)]
     result["undefined_centers"] = [name for name in CENTERS if name not in result["defined"]]
     return result
 
