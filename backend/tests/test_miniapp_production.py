@@ -56,6 +56,32 @@ class BalanceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_date_only_matrix_and_old_charts(self):
+        req = api.MatrixRequest(init_data=self.auth,day="2002-11-25")
+        with self.assertRaises(HTTPException):
+            await api.calculate_matrix(req, Response())
+        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
+        before = await self.profile()
+        with self.assertRaises(HTTPException):
+            await api.calculate_matrix(req.model_copy(update={"day":"2001-02-29"}),Response())
+        data = (await api.calculate_matrix(req,Response()))["chart"]
+        self.assertEqual(list(data),["matrix"])
+        self.assertEqual(data["matrix"]["center"],8)
+        after = await self.profile()
+        self.assertNotIn(req.day,str(after["preferences"]))
+        for key in ("remaining_seconds","chat_remaining"):
+            self.assertEqual(before[key],after[key])
+        self.assertEqual(after["preferences"]["chart"],data)
+        old = SimpleNamespace(data=json.dumps({"chart":{"natal":{},"hd":{}},"birth":{"day":req.day}}))
+        self.assertEqual(api.pref_data(old)["chart"]["matrix"],data["matrix"])
+        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Разберём")) as ai:
+            await api.chat(api.TextRequest(init_data=self.auth,text="Моя матрица"),Response())
+            self.assertIn("Центр 8",ai.await_args.args[1])
+            self.assertIn("Натальная карта и бодиграф не переданы",ai.await_args.args[1])
+        await api.delete_chart(self.payload,Response())
+        self.assertNotIn("chart",(await self.profile())["preferences"])
+
     async def test_saved_birth_is_personal_and_removable(self):
         await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
         city = (await api.birth_cities(api.CityQuery(init_data=self.auth,query="Москва"), Response()))["cities"][0]

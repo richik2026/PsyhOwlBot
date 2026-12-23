@@ -1,7 +1,7 @@
 """Signed Telegram Mini App endpoints. All user data scoped to authenticated ID."""
 import asyncio
 import hashlib
-from app.miniapp import chat_quota, safety, continuity, birth_chart
+from app.miniapp import chat_quota, safety, continuity, birth_chart, destiny
 import json
 import os
 from datetime import datetime, date, timezone
@@ -98,7 +98,11 @@ async def get_style(session):
     return {**DEFAULT_STYLE, **json.loads(obj.value)} if obj else DEFAULT_STYLE.copy()
 
 def pref_data(row):
-    return {**DEFAULT_PREFS, **json.loads(row.data)} if row else DEFAULT_PREFS.copy()
+    prefs = {**DEFAULT_PREFS, **json.loads(row.data)} if row else DEFAULT_PREFS.copy()
+    # Existing saved birthdays work immediately. Never infer a missing day from planets.
+    if prefs.get("birth") and prefs.get("chart") and "matrix" not in prefs["chart"]:
+        prefs["chart"]["matrix"] = destiny.matrix(prefs["birth"]["day"])
+    return prefs
 
 async def addressing(session, user):
     prefs = pref_data(await get_pref(session, user.id))
@@ -410,6 +414,34 @@ async def calculate_chart(payload: ChartRequest, response: Response):
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return await store_chart(payload, response, result, birth)
+
+
+class MatrixRequest(AuthRequest):
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    timezone: str = Field(default="UTC", max_length=100)
+
+
+@router.post("/birth-chart/matrix")
+async def calculate_matrix(payload: MatrixRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        try:
+            born = date.fromisoformat(payload.day)
+        except ValueError:
+            raise HTTPException(422, "Проверь дату рождения.") from None
+        if born.year < 1900 or born > birth_chart.local_today(payload.timezone):
+            raise HTTPException(422, "Укажи дату с 1900 года и не позднее сегодняшнего дня.")
+        await lock_user(session, user.id)
+        pref = await get_pref(session, user.id)
+        data = pref_data(pref)
+        if not data["symbolic"]:
+            raise HTTPException(409, "Включи режим на главной странице.")
+        if data.get("birth") and data["birth"]["day"] != payload.day:
+            raise HTTPException(409, "Измени дату рождения сразу для всех карт.")
+        data.setdefault("chart", {})["matrix"] = destiny.matrix(payload.day)
+        pref.data = json.dumps(data, ensure_ascii=False)
+        await session.commit()
+        return {"chart":data["chart"]}
 
 
 @router.post("/birth-chart/forget")

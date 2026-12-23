@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import astronomy as astro
 import geonamescache
+from app.miniapp.destiny import matrix
 
 SIGNS = "Овен Телец Близнецы Рак Лев Дева Весы Скорпион Стрелец Козерог Водолей Рыбы".split()
 BODIES = ("Солнце", "Земля", "Северный узел", "Южный узел", "Луна", "Меркурий", "Венера",
@@ -239,4 +240,4 @@ def calculate(day, clock, zone, lat, lon, fold=None):
     time = resolve_time(day,clock,zone,fold)
     birth = positions(time)
     design = positions(design_time(time,birth[0]))
-    return {"natal":natal(time,birth,lat,lon),"hd":bodygraph(birth,design)}
+    return {"matrix":matrix(day),"natal":natal(time,birth,lat,lon),"hd":bodygraph(birth,design)}
