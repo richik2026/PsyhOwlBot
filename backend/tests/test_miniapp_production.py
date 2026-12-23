@@ -100,6 +100,28 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"mood": 2',ai.call_args.args[0])
             self.assertEqual((await api.note(self.payload,Response()))["note"],result["note"])
             self.assertEqual(ai.await_count,1)
+    async def test_symbolic_preference_is_free_scoped_and_reversible(self):
+        async def change(**values):
+            return (await api.preferences(api.PrefRequest(init_data=self.auth, **values),Response()))["preferences"]
+        before = await self.profile()
+        self.assertFalse(before["preferences"]["symbolic"])
+        await change(name="Алина", analysis=False)
+        enabled = await change(symbolic=True)
+        self.assertEqual(enabled["name"],"Алина")
+        self.assertFalse(enabled["analysis"])
+        self.assertTrue((await change(activity="Танцы"))["symbolic"])
+        after = await self.profile()
+        for key in ("remaining_seconds","chat_remaining"):
+            self.assertEqual(before[key], after[key])
+        self.assertTrue(after["preferences"]["symbolic"])
+        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai:
+            for auth, expected in [(self.auth,True),(signed(self.uid+1),False)]:
+                await api.chat(api.TextRequest(init_data=auth,text="Расскажи о Human Design"),Response())
+                self.assertEqual(api.SYMBOLIC_MODE in ai.await_args.args[1],expected)
+        await change(symbolic=False)
+        self.assertFalse((await self.profile())["preferences"]["symbolic"])
+
     async def test_chat_uses_only_current_profile_name(self):
         with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
             api,"ask_ai",new=AsyncMock(return_value="Привет")) as ai:

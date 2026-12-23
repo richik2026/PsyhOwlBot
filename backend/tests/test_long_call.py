@@ -69,6 +69,7 @@ async def simulate(crisis=False):
             event={"type":"session.updated"}
         else:
             assert api.INSTRUCTIONS in sent["item"]["content"][0]["text"]
+            assert (api.SYMBOLIC_MODE in sent["item"]["content"][0]["text"]) == (not (crisis and segments))
             if crisis and segments:
                 assert api.safety.FOCUS in sent["item"]["content"][0]["text"]
             assert "Алина" in sent["item"]["content"][0]["text"]
@@ -84,7 +85,7 @@ async def simulate(crisis=False):
             asyncio=SimpleNamespace(**{**vars(asyncio),"sleep":sleep}),
             AsyncSessionLocal=MagicMock(),authenticate=lambda data:(1,{}),
             get_voice_provider=AsyncMock(return_value="yandex"),voice_available=lambda **kw:True,
-            addressing=AsyncMock(return_value="Алина"),registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
+            addressing=AsyncMock(return_value=("Алина", True)),registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
             snapshot=AsyncMock(return_value={"enabled":False}),claim=claim,finish=finish,reserve=reserve,
             connection=lambda **kw:SimpleNamespace(session={},url="",model="",headers={})))
         stack.enter_context(patch.object(api.aiohttp,"ClientSession",return_value=MagicMock(__aenter__=AsyncMock(return_value=client))))

@@ -19,7 +19,7 @@ from app.database.session import AsyncSessionLocal
 from app.miniapp.entitlements import admin_access
 from app.miniapp.access import authenticate, registered_user, lock_user, subscription_for, balances, packages_for, day_for
 from app.miniapp.models import MoodEntry, MoodNote, VoiceCall, MiniappPreferences
-from app.miniapp.ai import ask_ai, INSTRUCTIONS, address_context, chat_provider, display_name, greeting
+from app.miniapp.ai import ask_ai, INSTRUCTIONS, SYMBOLIC_MODE, address_context, chat_provider, display_name, greeting
 from app.miniapp.memory import settings as memory_settings, snapshot, change_consent, edit_fact, remember, summaries
 from app.miniapp.memory_rules import clean_fact
 from app.miniapp import topics
@@ -30,7 +30,7 @@ from app.payments.tribute.config import TRIBUTE_URL, checkout_enabled
 from app.payments.tribute.catalog import checkout_urls
 
 router = APIRouter(prefix="/miniapp/user", tags=["miniapp-user"])
-DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True}
+DEFAULT_PREFS = {"name":"", "interests":"", "activity":"", "traits":"", "analysis":True, "symbolic":False}
 
 class CalendarRequest(AuthRequest):
     timezone: str = Field(default="UTC", max_length=100)
@@ -54,6 +54,7 @@ class PrefRequest(AuthRequest):
     activity: str = Field(default="", max_length=500)
     traits: str = Field(default="", max_length=500)
     analysis: bool = True
+    symbolic: StrictBool = False
 
 class MemoryConsentRequest(AuthRequest):
     enabled: StrictBool
@@ -100,7 +101,7 @@ def pref_data(row):
 
 async def addressing(session, user):
     prefs = pref_data(await get_pref(session, user.id))
-    return address_context(prefs.get("name"), user.first_name)
+    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"]
 
 
 async def get_voice_provider(session):
@@ -245,6 +246,8 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
             # Commit reservation and anti-spam timestamp together before the network call.
             await rate_limit(session, user.id, "last_chat_at", 1)
         instructions = INSTRUCTIONS + "\nСейчас вы переписываетесь. Сохраняй разговорный стиль, не упоминай микрофон и озвучку.\n" + address_context(name, None)
+    if prefs["symbolic"] and not focused:
+        instructions += SYMBOLIC_MODE
     if focused:
         instructions += "\n" + safety.FOCUS
     elif state["enabled"]:
@@ -331,11 +334,13 @@ async def preferences(payload: PrefRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         await lock_user(session, user.id)
-        data = payload.model_dump(exclude={"init_data"})
+        # A home switch or an older client can update just part of this profile.
+        data = pref_data(await get_pref(session, user.id))
+        data.update(payload.model_dump(exclude={"init_data"}, exclude_unset=True))
         stmt = insert(MiniappPreferences).values(user_id=user.id, data=json.dumps(data, ensure_ascii=False))
         await session.execute(stmt.on_conflict_do_update(index_elements=[MiniappPreferences.user_id],
             set_={"data":json.dumps(data, ensure_ascii=False)}))
-        if not data["analysis"]:
+        if "analysis" in payload.model_fields_set and not data["analysis"]:
             await session.execute(delete(MoodNote).where(MoodNote.user_id == user.id))
         await session.commit()
         return {"preferences":data}
