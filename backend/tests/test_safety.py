@@ -32,9 +32,11 @@ def test_ordinary(line):
 
 def test_spoken_format():
     assert not re.search(r"[*#_`]|^\s*\d+[.)]", INSTRUCTIONS, re.M)
-    assert "первое, второе, третье" in INSTRUCTIONS
-    assert "сначала, потом" in INSTRUCTIONS
-    assert "Один час" in INSTRUCTIONS
+    assert "«во-первых», «во-вторых», «в-третьих»" in INSTRUCTIONS
+    assert "«сначала», «затем», «после этого»" in INSTRUCTIONS
+    assert "на встречу нужен один час" in INSTRUCTIONS
+    assert "Не произноси звёздочки" in INSTRUCTIONS
+    assert "Никогда не произноси номер маркера" in INSTRUCTIONS
 
 
 def test_safety_fallback():

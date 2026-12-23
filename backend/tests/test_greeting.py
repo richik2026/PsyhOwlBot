@@ -11,7 +11,7 @@ class ConversationTests(TestCase):
         self.assertEqual(greeting("Криш, привет 👋","Аня"),"Привет, Аня!")
         self.assertEqual(greeting("Добрый вечер, Совёнок!"),"Добрый вечер!")
         self.assertEqual(greeting("Здравствуйте!","Анна"),"Здравствуйте, Анна!")
-        self.assertIn("ответь одним приветствием и остановись", INSTRUCTIONS)
+        self.assertIn("ответь коротким приветствием", INSTRUCTIONS)
         for text in ("Привет, как дела?", "Привет, мне страшно", "Привет! Я в опасности", "Но..."):
             self.assertIsNone(greeting(text))
 
