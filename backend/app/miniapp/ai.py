@@ -33,12 +33,15 @@ def _natal_and_design(chart):
     channels = [f"{a}-{b}" for a,b,*_ in hd["channels"]]
     activations = [f"{k} {a[0]}.{a[1]}/{b[0]}.{b[1]}" for k,a,b in hd["activations"]]
     return "\nЛичный расчёт программы. Используй только по запросу, не перечисляй всё сразу.\n" + "\n".join([
-        "Тропический зодиак, равные дома от ASC. " + ", ".join(f"{k} {v}" for k,v in n["angles"].items()),
+        "Тропический зодиак, система домов: " + n.get("house_system", "equal") + ". " + ", ".join(f"{k} {v}" for k,v in n["angles"].items()),
         ", ".join(planets), "Дома 1–12: " + ", ".join(n["houses"]),
         "Аспекты: " + ", ".join(f"{a} {label} {b} ({orb}°)" for a,label,b,orb in n["aspects"]),
         "Human Design: " + ", ".join(hd[k] for k in ("type","profile","strategy","authority","definition")),
         "Определённые центры: " + ", ".join(hd["defined"]) + ". Каналы: " + ", ".join(channels),
-        "Ворота.линия личности/дизайна: " + ", ".join(activations)])
+        "Ворота.линия личности/дизайна: " + ", ".join(activations),
+        "Дополнительные показатели HD: " + json.dumps({k:hd[k] for k in ("signature","not_self","incarnation_cross_gates","undefined_centers","activation_details") if k in hd}, ensure_ascii=False),
+        "Недоступные расчёты: " + json.dumps(n.get("unavailable",{}), ensure_ascii=False),
+        "При запросе подробной интерпретации разбери конкретные положения, знак, дом, ретроградность, аспекты и их сочетания. Для Human Design объясни профиль, авторитет, центры, каналы и активации. Приводи конкретные примеры и вопросы для самоанализа, отличай символические трактовки от фактов. Не выдумывай отсутствующие показатели и не делай медицинских, финансовых или психологических диагнозов и прогнозов."])
 
 
 def display_name(preferred, telegram):
@@ -102,6 +105,8 @@ def chat_provider():
 
 
 async def ask_ai(prompt, instructions=INSTRUCTIONS, *, provider="openai", history=()):
+    detailed = "Личные результаты." in instructions and any(word in prompt.casefold() for word in ("интерпретац", "разбор", "подроб", "натальн", "бодиграф", "матриц", "human design"))
+    limit = 2200 if detailed else 550
     messages = [{"role":"system","content":instructions}, *history, {"role":"user","content":prompt}]
     if provider == "yandex":
         folder = os.environ["YANDEX_CLOUD_FOLDER_ID"].strip()
@@ -109,7 +114,7 @@ async def ask_ai(prompt, instructions=INSTRUCTIONS, *, provider="openai", histor
         url = "https://ai.api.cloud.yandex.net/v1/chat/completions"
         headers = {"Authorization":"Api-Key " + os.environ["YANDEX_CLOUD_API_KEY"].strip(),
                    "OpenAI-Project":folder, "x-data-logging-enabled":"false"}
-        body = {"model":f"gpt://{folder}/{model}", "messages":messages, "max_tokens":550}
+        body = {"model":f"gpt://{folder}/{model}", "messages":messages, "max_tokens":limit}
     else:
         key = os.getenv("OPENAI_API_KEY")
         if not key:
@@ -117,7 +122,7 @@ async def ask_ai(prompt, instructions=INSTRUCTIONS, *, provider="openai", histor
         url = "https://api.openai.com/v1/chat/completions"
         headers = {"Authorization":"Bearer " + key}
         body = {"model":os.getenv("OPENAI_TEXT_MODEL", "gpt-4o-mini"), "messages":messages,
-                "max_completion_tokens":550, "store":False}
+                "max_completion_tokens":limit, "store":False}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=35)) as client:
             async with client.post(url, headers=headers, json=body, allow_redirects=False) as response:
