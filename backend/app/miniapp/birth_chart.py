@@ -189,6 +189,15 @@ def bodygraph(birth, design):
     rows = [[name, list(activation(p)), list(activation(d))] for name,p,d in zip(BODIES,birth,design)]
     result = definition({gate for _,p,d in rows for gate,line in (p,d)})
     result.update(profile=f"{rows[0][1][1]}/{rows[0][2][1]}", activations=rows)
+    result["signature"], result["not_self"] = {
+        "Генератор": ("Удовлетворение", "Фрустрация"),
+        "Манифестирующий генератор": ("Удовлетворение", "Фрустрация"),
+        "Манифестор": ("Покой", "Гнев"),
+        "Проектор": ("Успех", "Горечь"),
+        "Рефлектор": ("Удивление", "Разочарование"),
+    }[result["type"]]
+    result["incarnation_cross_gates"] = [rows[0][1][0], rows[1][1][0], rows[0][2][0], rows[1][2][0]]
+    result["undefined_centers"] = [name for name in CENTERS if name not in result["defined"]]
     return result
 
 
@@ -216,11 +225,20 @@ def natal(t, birth, lat, lon):
         if i == 1:
             continue
         retro = False
-        if i >= 5:
+        if i in (2, 3):
+            later = positions(astro.Time(t.ut+0.001))[i]
+            retro = (later-value+180)%360 < 180
+        elif i >= 5:
             later = longitude(PLANETS[i-5], astro.Time(t.ut+0.001))
             retro = (later-value+180)%360 < 180
         points[name] = dict(lon=value, sign=zodiac(value),
                             house=1+int((value-asc)%360//30), retro=retro)
+    # Traditional day/night Lot of Fortune; equal-house horizon.
+    sun, moon = birth[0], birth[4]
+    day_chart = (sun-asc)%360 >= 180
+    fortune = (asc + (moon-sun if day_chart else sun-moon))%360
+    points["Парс Фортуны"] = dict(lon=fortune, sign=zodiac(fortune),
+                                  house=1+int((fortune-asc)%360//30), retro=False)
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
     aspects = []
@@ -228,11 +246,11 @@ def natal(t, birth, lat, lon):
         for b,y in bodies[:i]:
             delta = abs((x-y+180)%360-180)
             for angle,label,orb in [(0,"соединение",8),(60,"секстиль",4),(90,"квадрат",6),
-                                    (120,"трин",6),(180,"оппозиция",8)]:
+                                    (120,"трин",6),(150,"квинконс",3),(180,"оппозиция",8)]:
                 if abs(delta-angle) <= orb:
                     aspects.append([a,label,b,abs(delta-angle)])
     return dict(points=points, angles={k:zodiac(v) for k,v in angles_map.items()},
-                asc=asc, houses=[zodiac((asc+30*i)%360) for i in range(12)],
+                asc=asc, house_system="equal", angles_lon=angles_map, houses_lon=[(asc+30*i)%360 for i in range(12)], houses=[zodiac((asc+30*i)%360) for i in range(12)],
                 aspects=sorted(aspects,key=lambda item:item[3]))
 
 
