@@ -79,6 +79,13 @@ async function krishBoot(configPromise){
 .home-tile{min-width:0;min-height:83px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border-radius:16px;border:1px solid #cba98845;background:linear-gradient(140deg,#73543e94,#453229cf);box-shadow:inset 0 1px 1px #fff3e40c;backdrop-filter:blur(10px);padding:9px 3px;text-align:center}
 .home-tile svg{color:#efc897}
 .home-tile span{font-size:clamp(10px,2.65vw,12px);line-height:1.18;color:#fff0df;overflow-wrap:normal}
+.symbolic-card{margin-top:13px;border:1px solid #c2ac7154;border-radius:17px;background:linear-gradient(145deg,#263f2c,#192e23);box-shadow:inset 0 1px 0 #f7e1a219}
+.symbolic-toggle{display:flex;width:100%;align-items:center;text-align:left;gap:11px;padding:13px 12px;color:#fbf0d7;background:none;border:0;border-radius:16px}
+.symbolic-toggle>svg{flex:none;color:var(--gold)}
+.symbolic-label{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.28}
+.symbolic-label small,.symbolic-info{display:block;color:#d8dfca;font-size:13px;line-height:1.4;font-weight:400;margin:4px 0 0}
+.symbolic-info{margin:0 12px 12px;padding-top:10px;border-top:1px solid #c2ac7138}
+.symbolic-toggle[aria-checked=true] .symbolic-label{color:var(--gold)}
 .home-mood{margin-top:13px;border:1px solid #c7a47b65;border-radius:17px;background:linear-gradient(145deg,#76543e91,#3b2b21c9);box-shadow:inset 0 1px 0 #fbdca71c;padding:12px 10px 11px}
 .home-mood h3{font-size:clamp(16px,4.2vw,21px);line-height:1.15;margin:0 0 11px;color:#fff0df}
 .home-mood-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(67px,1.58fr);gap:5px;align-items:stretch}
@@ -426,7 +433,7 @@ const photo=(n,cls='')=>h('img',{src:asset(n),className:'photo '+cls,alt:'Сов
 const moods=['😞','🙁','😐','🙂','😊'];
 const moodNames=['Очень грустно','Грустно','Спокойно','Хорошо','Отлично'];
 const moodFace=i=>h('svg',{viewBox:'0 0 36 36','aria-hidden':true},h('circle',{cx:18,cy:18,r:16,fill:['#8fa6a2','#c6af8a','#d6c18a','#e5cb8e','#edc473'][i]}),i===4?h('path',{d:'M9 15q3-5 6 0m6 0q3-5 6 0',stroke:'#253529',strokeWidth:1.8,strokeLinecap:'round',fill:'none'}):[13,23].map(x=>h('circle',{key:x,cx:x,cy:14,r:1.65,fill:'#253529'})),h('path',{d:i===0?'M11 25q7-9 14 0':i===1?'M12 24q6-5 12 0':i===2?'M13 23h10':i===3?'M12 21q6 8 12 0':'M11 21q7 9 14 0',stroke:'#253529',strokeWidth:1.8,strokeLinecap:'round',fill:'none'}));const days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
-const initial={history:[],homeMoodDate:'',homeMood:null,analysis:true,notifications:false,voice:'cedar',style:'Заботливый',name:'',interests:'',activity:'',traits:'',messages:[]};
+const initial={symbolic:false,history:[],homeMoodDate:'',homeMood:null,analysis:true,notifications:false,voice:'cedar',style:'Заботливый',name:'',interests:'',activity:'',traits:'',messages:[]};
 const isoDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const localDate=iso=>new Date(iso+'T12:00:00');
 const duration=seconds=>seconds==null?'—':Math.floor(seconds/60).toLocaleString('ru-RU')+' мин'+(seconds%60?' '+seconds%60+' сек':'');
@@ -566,6 +573,19 @@ return class App extends React.Component{
      this.setState({memoryData:{enabled:r.enabled,topics:r.topics},exportText});
    }catch(e){this.toast(e.message||'Не удалось загрузить данные')}
    finally{this.memoryPending=false;this.setState({memoryBusy:false})}
+ };
+ toggleSymbolic=async()=>{
+   if(this.symbolicPending||!this.state.account)return;
+   if(typeof this.state.account.preferences?.symbolic!=='boolean'){this.toast('Обнови приложение после обновления сервера');return}
+   const symbolic=!this.state.prefs.symbolic;
+   this.symbolicPending=true;
+   this.setState({savingSymbolic:true});
+   try{
+     const r=await this.request('preferences',{symbolic});
+     if(r.preferences?.symbolic!==symbolic)throw new Error('Не удалось сохранить настройку');
+     this.save({symbolic});
+     this.toast(symbolic?'Режим включён для чата и новых звонков':'Режим выключен');
+   }catch(e){this.toast(e.message)}finally{this.symbolicPending=false;this.setState({savingSymbolic:false})}
  };
  savePreferences=async(obj={})=>{const p={...this.state.prefs,...obj};try{const r=await this.request('preferences',{name:p.name,interests:p.interests,activity:p.activity,traits:p.traits,analysis:p.analysis});this.save(r.preferences);this.toast('Изменения сохранены')}catch(e){this.toast(e.message)}};
  openAppearance=async(tab)=>{if(this.state.adminMode!=='live')return;try{const r=await this.request('style');this.save(r);this.setState({appearance:tab});this.go('appearance')}catch(e){this.toast(e.message)}};
@@ -748,6 +768,12 @@ return class App extends React.Component{
  h('div',{className:'home-actions-v2'},
  B([I('mic',29),h('span',{key:'label'},'Поговорить',h('br'),'с Совёнком')],this.start,'home-action-v2 talk','Поговорить с Совёнком'),
  B([I('bubble',29),h('span',{key:'label'},'Написать',h('br'),'сообщение')],()=>this.go('chat'),'home-action-v2','Написать сообщение')),
+ h('section',{className:'symbolic-card'},
+ h('button',{className:'symbolic-toggle',type:'button',role:'switch','aria-checked':!!p.symbolic,'aria-busy':!!s.savingSymbolic,disabled:!a||!!s.savingSymbolic,onClick:this.toggleSymbolic},
+ I('moon',24),h('span',{className:'symbolic-label'},'Астрология, Матрица судьбы и Human Design',
+ h('small',null,s.savingSymbolic?'Сохраняем…':'Без доплаты · минуты и ответы по тарифу')),
+ h('span',{className:'switch '+(p.symbolic?'on':''),'aria-hidden':true},h('i'))),
+ p.symbolic?h('p',{className:'symbolic-info'},'Скажи или напиши Кришу «Разбери мой аркан по дню рождения». Можно также обсудить знак зодиака или тип из готового бодиграфа. Это символические трактовки для самопознания.'):null),
  h('div',{className:'home-shortcuts'},...shortcuts.map(([i,t,f])=>h('button',{key:i,className:'home-tile',type:'button',onClick:f},I(i,28),h('span',null,t)))),
  h('section',{className:'home-mood'},h('h3',null,'Какое у тебя настроение сейчас?'),h('div',{className:'home-mood-row'},...moodNames.map((label,i)=>h('button',{key:i,type:'button',className:'home-mood-btn'+(p.homeMoodDate===a?.today&&p.homeMood===i?' selected':''),'aria-label':label,'aria-pressed':p.homeMoodDate===a?.today&&p.homeMood===i,onClick:()=>this.markMood(i)},moodFace(i))),h('button',{className:'home-mood-link',type:'button',onClick:()=>this.root('diary'),'aria-label':'Динамика настроения'},I('bars',16),h('span',null,h('span',null,'Динамика',h('br'),'настроения'),I('next',13))))),
  s.accountError?h('p',{className:'home-disclaimer'},s.accountError):!a?h('p',{className:'home-disclaimer'},'Подключаем аккаунт…'):null),
