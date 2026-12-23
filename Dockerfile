@@ -17,6 +17,11 @@ RUN pip install --upgrade pip && \
 # Fail the image build if the asynchronous database driver cannot import.
 RUN python -c "import greenlet; from sqlalchemy.ext.asyncio import create_async_engine; print('SQLAlchemy asyncio dependency check OK')"
 
+# Swiss Ephemeris main asteroid file covers Chiron for 1800–2399.
+ENV SE_EPHE_PATH=/app/ephe
+RUN python -c "import pathlib, urllib.request; p=pathlib.Path('/app/ephe'); p.mkdir(exist_ok=True); urllib.request.urlretrieve('https://raw.githubusercontent.com/aloistr/swisseph/master/ephe/seas_18.se1', p/'seas_18.se1')"
+RUN python -c "import swisseph as s; s.set_ephe_path('/app/ephe'); print(s.calc_ut(2451545.0,s.CHIRON))"
+
 COPY backend .
 
 RUN chmod +x start_bot.sh
