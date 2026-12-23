@@ -11,6 +11,8 @@ ENV PIP_DEFAULT_TIMEOUT=300
 ENV PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
 RUN python -c "import os, ssl; ssl.create_default_context(cafile=os.environ['PGSSLROOTCERT']); print('PostgreSQL TLS trust bundle OK')"
 
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --upgrade pip && \
     pip install --retries 5 --no-cache-dir -r requirements.txt
 
