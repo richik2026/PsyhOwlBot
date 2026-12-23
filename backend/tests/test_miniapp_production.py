@@ -56,6 +56,38 @@ class BalanceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RUN_DB_TESTS")=="1","Requires isolated migrated PostgreSQL")
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_birth_is_personal_and_removable(self):
+        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
+        city = (await api.birth_cities(api.CityQuery(init_data=self.auth,query="Москва"), Response()))["cities"][0]
+        request = api.ChartRequest(init_data=self.auth,day="1991-04-15",clock="10:34",remember=True,
+                                   city_id=city["id"],city_name=city["name"],lat=city["lat"],lon=city["lon"],zone=city["zone"])
+        await api.calculate_chart(request,Response())
+        birth = (await self.profile())["preferences"]["birth"]
+        self.assertEqual(birth["city"]["name"],"Москва")
+        other = await api.profile(api.CalendarRequest(init_data=signed(self.uid+1)),Response())
+        self.assertNotIn("birth",other["preferences"])
+        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=False),Response())
+        with patch.dict(os.environ, {"OPENAI_API_KEY":"synthetic","OPENAI_CHAT_ENABLED":"true"}), patch.object(
+            api,"ask_ai",new=AsyncMock(return_value="Обсудим")) as ai, patch.object(
+            api.birth_chart,"local_today",return_value=datetime(2026,4,15).date()):
+            hello = api.TextRequest(init_data=self.auth,text="Привет")
+            self.assertIn("С днём рождения",(await api.chat(hello,Response()))["text"])
+            self.assertNotIn("С днём рождения",(await api.chat(hello,Response()))["text"])
+            await api.chat(api.TextRequest(init_data=self.auth,text="Сколько мне лет?"),Response())
+            prompt = ai.await_args.args[1]
+            for part in ("Москва","15.04.1991","10:34",'"возраст": 35'):
+                self.assertIn(part,prompt)
+            self.assertNotIn(api.SYMBOLIC_MODE,prompt)
+        await api.forget_birth(self.payload,Response())
+        prefs = (await self.profile())["preferences"]
+        self.assertNotIn("birth",prefs)
+        self.assertIn("chart",prefs)
+        await api.preferences(api.PrefRequest(init_data=self.auth,symbolic=True),Response())
+        await api.calculate_chart(request.model_copy(update={"clock":"08:21"}),Response())
+        self.assertEqual((await self.profile())["preferences"]["birth"]["clock"],"08:21")
+        await api.delete_chart(self.payload,Response())
+        self.assertNotIn("birth",(await self.profile())["preferences"])
+
     async def test_personal_chart_and_deletion(self):
         request = api.ChartRequest(init_data=self.auth,day="1991-04-15",clock="10:34",
                                    lat=51.48,lon=0,zone="Europe/London")

@@ -65,10 +65,11 @@ async def simulate(crisis=False):
     async def ack():
         sent=upstream.send_json.await_args.args[0]
         if sent["type"]=="session.update":
-            assert "tools" not in sent["session"]
+            assert ("tools" in sent["session"]) == (not crisis)
             event={"type":"session.updated"}
         else:
             assert api.INSTRUCTIONS in sent["item"]["content"][0]["text"]
+            assert ("06:35" in sent["item"]["content"][0]["text"]) == (not crisis)
             assert (api.SYMBOLIC_MODE in sent["item"]["content"][0]["text"]) == (not (crisis and segments))
             if crisis and segments:
                 assert api.safety.FOCUS in sent["item"]["content"][0]["text"]
@@ -85,8 +86,8 @@ async def simulate(crisis=False):
             asyncio=SimpleNamespace(**{**vars(asyncio),"sleep":sleep}),
             AsyncSessionLocal=MagicMock(),authenticate=lambda data:(1,{}),
             get_voice_provider=AsyncMock(return_value="yandex"),voice_available=lambda **kw:True,
-            addressing=AsyncMock(return_value=("Алина", True, None)),registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
-            snapshot=AsyncMock(return_value={"enabled":False}),claim=claim,finish=finish,reserve=reserve,
+            addressing=AsyncMock(return_value=("Алина", True, None, {"day":"1999-01-02","clock":"06:35"})),registered_user=AsyncMock(return_value=SimpleNamespace(id=1)),get_style=AsyncMock(),
+            snapshot=AsyncMock(return_value={"enabled":not crisis, "facts":[]}),claim=claim,finish=finish,reserve=reserve,
             connection=lambda **kw:SimpleNamespace(session={},url="",model="",headers={})))
         stack.enter_context(patch.object(api.aiohttp,"ClientSession",return_value=MagicMock(__aenter__=AsyncMock(return_value=client))))
         await asyncio.wait_for(api.voice(socket),10)

@@ -45,6 +45,7 @@ class ChatLine(BaseModel):
 
 
 class TextRequest(AuthRequest):
+    timezone: str = Field(default="UTC", max_length=100)
     history: list[ChatLine] = Field(default_factory=list, max_length=12)
     text: str = Field(min_length=1, max_length=3000)
 
@@ -101,7 +102,7 @@ def pref_data(row):
 
 async def addressing(session, user):
     prefs = pref_data(await get_pref(session, user.id))
-    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"], prefs.get("chart")
+    return address_context(prefs.get("name"), user.first_name), prefs["symbolic"], prefs.get("chart"), prefs.get("birth")
 
 
 async def get_voice_provider(session):
@@ -228,6 +229,18 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
         name = display_name(prefs.get("name"), user.first_name)
         hello = greeting(payload.text, None if payload.history else name)
         if hello:
+            if prefs.get("birth") and not focused:
+                await lock_user(session, user.id)
+                row = await get_pref(session, user.id)
+                data = pref_data(row)
+                today = birth_chart.local_today(payload.timezone)
+                if (birth_chart.birthday(data.get("birth"), today)
+                        and data.get("birthday_year") != today.year
+                        and (await memory_settings(session, user.id)).enabled):
+                    data["birthday_year"] = today.year
+                    row.data = json.dumps(data, ensure_ascii=False)
+                    await session.commit()
+                    hello += " С днём рождения! 🦉 Как тебе хочется провести этот день?"
             return {"text":hello}
         # Refresh after acquiring the lock: another device may have spent the last reply.
         await session.refresh(user, with_for_update=True)
@@ -246,6 +259,9 @@ async def chat(payload: TextRequest, response: Response, background_tasks: Backg
             # Commit reservation and anti-spam timestamp together before the network call.
             await rate_limit(session, user.id, "last_chat_at", 1)
         instructions = INSTRUCTIONS + "\nСейчас вы переписываетесь. Сохраняй разговорный стиль, не упоминай микрофон и озвучку.\n" + address_context(name, None)
+    if state["enabled"] and not focused and prefs.get("birth"):
+        today = birth_chart.local_today(payload.timezone)
+        instructions += birth_chart.personal_context(prefs["birth"], today, False)
     if prefs["symbolic"] and not focused:
         instructions += SYMBOLIC_MODE + chart_context(prefs.get("chart"))
     if focused:
@@ -299,6 +315,13 @@ async def memory_consent(payload: MemoryConsentRequest, response: Response):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         await change_consent(session, user.id, payload.enabled, payload.include_topics)
+        if not payload.enabled:
+            pref = await get_pref(session, user.id)
+            if pref:
+                data = pref_data(pref)
+                data.pop("birth", None)
+                data.pop("birthday_year", None)
+                pref.data = json.dumps(data, ensure_ascii=False)
         await session.commit()
         return await snapshot(session, user.id)
 
@@ -340,6 +363,9 @@ class ChartRequest(AuthRequest):
     lon: float = Field(ge=-180, le=180)
     zone: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_+/-]+$")
     fold: Literal[0, 1] | None = None
+    remember: StrictBool = False
+    city_id: int | None = Field(default=None, gt=0)
+    city_name: str | None = Field(default=None, max_length=160)
 
 
 @router.post("/birth-cities")
@@ -349,7 +375,7 @@ async def birth_cities(payload: CityQuery, response: Response):
     return {"cities": await asyncio.to_thread(birth_chart.search_city, payload.query)}
 
 
-async def store_chart(payload, response, result):
+async def store_chart(payload, response, result, birth=None):
     async with AsyncSessionLocal() as session:
         _, user = await register(session, payload, response)
         await lock_user(session, user.id)
@@ -361,10 +387,17 @@ async def store_chart(payload, response, result):
             raise HTTPException(409, "Сначала включи режим на главной странице.")
         else:
             data["chart"] = result
+        if birth:
+            if not (await memory_settings(session, user.id)).enabled:
+                raise HTTPException(409, "Память отключена. Сними отметку о сохранении данных рождения.")
+            data["birth"] = birth
+        else:
+            data.pop("birth", None)
+            data.pop("birthday_year", None)
         if pref:
             pref.data = json.dumps(data, ensure_ascii=False)
         await session.commit()
-        return {"chart": result}
+        return {"chart": result, "birth": birth}
 
 
 @router.post("/birth-chart")
@@ -373,9 +406,25 @@ async def calculate_chart(payload: ChartRequest, response: Response):
     try:
         result = await asyncio.to_thread(birth_chart.calculate, payload.day, payload.clock,
                                          payload.zone, payload.lat, payload.lon, payload.fold)
+        birth = await asyncio.to_thread(birth_chart.birth_record, payload) if payload.remember else None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return await store_chart(payload, response, result)
+    return await store_chart(payload, response, result, birth)
+
+
+@router.post("/birth-chart/forget")
+async def forget_birth(payload: AuthRequest, response: Response):
+    async with AsyncSessionLocal() as session:
+        _, user = await register(session, payload, response)
+        await lock_user(session, user.id)
+        pref = await get_pref(session, user.id)
+        if pref:
+            data = pref_data(pref)
+            data.pop("birth", None)
+            data.pop("birthday_year", None)
+            pref.data = json.dumps(data, ensure_ascii=False)
+            await session.commit()
+        return {"birth": None}
 
 
 @router.post("/birth-chart/delete")

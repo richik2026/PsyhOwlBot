@@ -10,6 +10,7 @@ import time
 import aiohttp
 from fastapi import APIRouter, WebSocket, HTTPException, WebSocketDisconnect
 
+from app.miniapp import birth_chart
 from app.api.miniapp_user import get_style, get_voice_provider, addressing
 from app.admins.service import MAIN_ADMIN_TELEGRAM_ID
 from app.miniapp.voice_profile import VoiceProviderError, provider_category, OWNER_ERRORS
@@ -93,7 +94,7 @@ async def voice(socket: WebSocket):
             user = await registered_user(db, uid, info)
             user_id = user.id
             style = await get_style(db)
-            address, symbolic, chart = await addressing(db, user)
+            address, symbolic, chart, birth = await addressing(db, user)
             memory = await snapshot(db, user_id)
             topic_context = topics.recent_context(topics.background(await summaries(db, user_id))) if memory.get("topics") else ""
             await db.commit()
@@ -112,6 +113,9 @@ async def voice(socket: WebSocket):
             # Saved agents receive the same behavioral rules as chat without
             # changing their voice, turn detection or prompt ID.
             context = (INSTRUCTIONS + "\n" if provider == "yandex" else "") + address
+            if birth and memory["enabled"] and not safety_mode:
+                today = birth_chart.local_today(auth.get("timezone"))
+                context += birth_chart.personal_context(birth, today, elapsed == 0)
             if symbolic and not safety_mode:
                 context += SYMBOLIC_MODE + chart_context(chart)
             if safety_mode:
@@ -362,6 +366,7 @@ async def voice(socket: WebSocket):
                 block_start = 0
                 await control({"type":"renewing"})
                 async with AsyncSessionLocal() as db:
+                    address, symbolic, chart, birth = await addressing(db, user)
                     memory = await snapshot(db, user_id)
                     topic_context = topics.recent_context(topics.background(await summaries(db, user_id))) if memory.get("topics") else ""
     except HTTPException as exc:
