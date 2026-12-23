@@ -106,10 +106,11 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(start.ABOUT_IMAGE.is_file())
         callback.message.answer.assert_awaited_once_with(
             start.ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())
-        self.assertTrue(start.ABOUT_OWL.startswith("<b>Криш — персональный психологический собеседник"))
+        self.assertTrue(start.ABOUT_OWL.startswith("<b>🦉 Криш - персональный психологический собеседник"))
         self.assertEqual(start.ABOUT_OWL.count("🎓"), 5)
         self.assertEqual(start.ABOUT_OWL.count("▫️"), 4)
-        self.assertIn("<b>Что делает Криша особенным?</b>", start.ABOUT_OWL)
+        self.assertTrue(start.ABOUT_OWL.endswith("кому-либо🫶"))
+        self.assertEqual(start.ABOUT_OWL.count("<b>"), 10)
         self.assertLessEqual(len(start.ABOUT_OWL), 4096)
 
     async def test_about_text_survives_banner_failure(self):
