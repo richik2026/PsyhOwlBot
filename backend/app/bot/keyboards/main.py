@@ -18,10 +18,9 @@ def main_menu(is_admin: bool = False, has_subscription: bool = False) -> InlineK
             web_app=WebAppInfo(url=MINIAPP_URL),
             style="primary",
         )],
-        [InlineKeyboardButton(text="✨ Как я могу помочь?", callback_data="welcome_help")],
         [
-            InlineKeyboardButton(text="О Совёнке", callback_data="welcome_about"),
-            InlineKeyboardButton(text="Поддержка", callback_data="support"),
+            InlineKeyboardButton(text="🪶 О Совёнке", callback_data="welcome_about"),
+            InlineKeyboardButton(text="💬 Поддержка", callback_data="support"),
         ],
     ])
 

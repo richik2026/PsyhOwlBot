@@ -15,14 +15,12 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         rows = new_user_menu().inline_keyboard
         self.assertEqual([[b.text for b in row] for row in rows], [
             ["🦉 Поговорить с Совёнком"],
-            ["✨ Как я могу помочь?"],
-            ["О Совёнке", "Поддержка"],
+            ["🪶 О Совёнке", "💬 Поддержка"],
         ])
         self.assertEqual(rows[0][0].web_app.url, MINIAPP_URL)
         self.assertEqual(rows[0][0].style, "primary")
-        self.assertEqual(rows[1][0].callback_data, "welcome_help")
-        self.assertEqual(rows[2][0].callback_data, "welcome_about")
-        self.assertEqual(rows[2][1].callback_data, "support")
+        self.assertEqual(rows[1][0].callback_data, "welcome_about")
+        self.assertEqual(rows[1][1].callback_data, "support")
 
     async def invoke_start(self, *, created, admin=None, subscription=None):
         message = SimpleNamespace(
@@ -99,10 +97,10 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(kwargs["caption"], start.NEW_USER_WELCOME)
 
     async def test_information_callbacks_answer(self):
-        for handler in (start.welcome_help, start.welcome_about):
-            with self.subTest(handler=handler.__name__):
-                callback = SimpleNamespace(answer=AsyncMock(), message=SimpleNamespace(answer=AsyncMock()))
-                await handler(callback)
-                callback.answer.assert_awaited_once()
-                callback.message.answer.assert_awaited_once()
-
+        callback = SimpleNamespace(answer=AsyncMock(), message=SimpleNamespace(answer=AsyncMock()))
+        await start.welcome_about(callback)
+        callback.answer.assert_awaited_once()
+        callback.message.answer.assert_awaited_once_with(
+            start.ABOUT_OWL, parse_mode="HTML", reply_markup=new_user_menu())
+        self.assertIn("Я Криш", start.ABOUT_OWL)
+        self.assertLessEqual(len(start.ABOUT_OWL), 4096)
