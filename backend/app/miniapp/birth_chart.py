@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 import json
 from functools import lru_cache
-from math import atan2, cos, degrees, radians, sin, tan
+from math import atan2, cos, degrees, radians, sin, tan, sqrt
 from threading import Lock
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -239,6 +239,20 @@ def natal(t, birth, lat, lon):
     fortune = (asc + (moon-sun if day_chart else sun-moon))%360
     points["Парс Фортуны"] = dict(lon=fortune, sign=zodiac(fortune),
                                   house=1+int((fortune-asc)%360//30), retro=False)
+    # Osculating lunar apogee (true Black Moon), from geocentric lunar state.
+    m = astro.RotateState(astro.Rotation_EQJ_ECT(t), astro.GeoMoonState(t))
+    # AU and days; Earth + Moon gravitational parameter.
+    mu = 8.9970114e-10
+    radius = sqrt(m.x*m.x+m.y*m.y+m.z*m.z)
+    speed2 = m.vx*m.vx+m.vy*m.vy+m.vz*m.vz
+    dot = m.x*m.vx+m.y*m.vy+m.z*m.vz
+    ex = ((speed2-mu/radius)*m.x-dot*m.vx)/mu
+    ey = ((speed2-mu/radius)*m.y-dot*m.vy)/mu
+    if abs(ex)+abs(ey)>1e-12:
+        lilith = (degrees(atan2(ey,ex))+180)%360
+        points["Лилит"] = dict(lon=lilith, sign=zodiac(lilith),
+                               house=1+int((lilith-asc)%360//30), retro=False,
+                               method="osculating lunar apogee")
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
     aspects = []
