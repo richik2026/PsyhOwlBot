@@ -50,3 +50,12 @@ test('promotion waits for confirmation on the selected row',async()=>{
   await view.userActions(user).children.at(-1).props.onClick();
   assert.deepEqual(request,['add',{telegram_id:'12345'}]);
 });
+
+test('each voice pack shows its actual expiry in benefits and checkout',()=>{
+  const packs=new Function(html.slice(html.indexOf('const timePacks='),html.indexOf('const legacyPlans='))+'return timePacks')();
+  assert.deepEqual(packs.map(p=>p.limited),[true,true,false,false,false]);
+  for(const p of packs){
+    assert.match(p.period,p.limited?/30 дней/:/Без срока действия/);
+    assert.match(p.features[0],p.limited?/30 дней/:/не сгорают/);
+  }
+});
