@@ -13,3 +13,4 @@ tzdata
 
 astronomy-engine==2.1.19
 geonamescache==3.0.0
+pyswisseph==2.10.3.2
