@@ -287,6 +287,15 @@ def natal(t, birth, lat, lon):
     if vertex is not None:
         points["Вертекс"] = dict(lon=vertex, sign=zodiac(vertex),
                                  house=house(vertex), retro=False)
+    unavailable = {}
+    try:
+        coords, flags = swe.calc_ut(jd, swe.CHIRON, swe.FLG_SWIEPH | swe.FLG_SPEED)
+        chiron = coords[0]%360
+        points["Хирон"] = dict(lon=chiron, sign=zodiac(chiron),
+                               house=house(chiron), retro=coords[3]<0)
+    except swe.Error:
+        unavailable["Хирон"] = "Необходим файл эфемерид Хирона для даты рождения."
+    unavailable["Селена"] = "Не выбрана методика расчёта условной точки."
     angles_map = {"ASC":asc,"MC":mc,"DSC":(asc+180)%360,"IC":(mc+180)%360}
     bodies = [(n,p["lon"]) for n,p in points.items()] + [("ASC",asc),("MC",mc)]
     aspects = []
@@ -297,7 +306,7 @@ def natal(t, birth, lat, lon):
                                     (120,"трин",6),(150,"квинконс",3),(180,"оппозиция",8)]:
                 if abs(delta-angle) <= orb:
                     aspects.append([a,label,b,abs(delta-angle)])
-    return dict(points=points, angles={k:zodiac(v) for k,v in angles_map.items()},
+    return dict(points=points, unavailable=unavailable, angles={k:zodiac(v) for k,v in angles_map.items()},
                 asc=asc, house_system=house_system, angles_lon=angles_map, houses_lon=list(cusps), houses=[zodiac(v) for v in cusps],
                 aspects=sorted(aspects,key=lambda item:item[3]))
 
